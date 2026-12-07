@@ -20,13 +20,14 @@ LAST = FPS * SECONDS
 HOLD = 3                                   # film frames per animation frame (the real ones run at ~130 ms)
 
 # what the screen shows, and when (seconds). Each change comes with a flick of the joystick.
-SHOW = [(1.0, "logo"), (3.6, "thinking"), (5.6, "reading"), (7.6, "searching"), (9.6, "writing"),
-        (17.6, "working"), (19.6, "remembering"), (21.6, "waiting"), (23.6, "done"), (25.6, "reactor")]
+# The shape-shifting mark plays one whole loop (4.8 s). Then every status gets the same 1.75 s.
+SHOW = [(1.0, "logo"), (5.8, "thinking"), (7.55, "reading"), (9.3, "searching"), (11.05, "writing"),
+        (18.6, "working"), (20.35, "remembering"), (22.1, "waiting"), (23.85, "done"), (25.6, "reactor")]
 LOGO = os.path.join(HERE, "..", "logo", "flow-frames")          # the shape-shifting mark (60 frames at 80 ms)
 ENDING = os.path.join(HERE, "ending")                            # the cube of lights, speeding up (from ending.py)
 HANDOFF = 27.3                             # when the sharp cube takes over from the one on the screen
 DARK = (27.2, 28.5)                        # the lights go down over this stretch, so the computer melts into the black
-WOOFER = (12.6, 17.3)                       # the subwoofer works hard while the camera is behind it
+WOOFER = (13.9, 18.2)                       # the subwoofer works hard while the camera is behind it
 BEAT = 0.5                                  # the subwoofer pulses twice a second
 
 
@@ -73,16 +74,17 @@ def spline(keys, t):
 
 
 #        time  angle  dist  height  look-at x, y, z      (angle: 0 = straight on, 90 = its right side, 180 = behind)
-CAMERA = [(0.0, 26, 5.6, 1.50, 0.0, 0.05, 0.50),      # drifts in from the dark
-          (3.6, 22, 3.75, 1.30, 0.0, 0.05, 0.50),     # settles as the first status appears
-          (7.6, 2, 3.35, 1.10, 0.0, 0.00, 0.52),      # slow move across the front
-          (11.2, -16, 3.3, 1.05, 0.0, -0.02, 0.52),
-          (12.8, 62, 3.9, 1.10, 0.0, 0.10, 0.50),     # swings past its right side…
-          (14.3, 140, 3.45, 1.15, 0.0, 0.26, 0.52),   # …to three-quarters behind: the subwoofer, lettering in view
-          (16.8, 153, 3.15, 1.08, 0.0, 0.30, 0.52),   # holds there, creeping closer
-          (17.9, 88, 4.15, 1.15, 0.0, 0.14, 0.50),
-          (19.0, 22, 3.9, 1.22, 0.0, 0.04, 0.50),     # and back round to the front
-          (23.6, -8, 3.4, 1.12, 0.0, 0.00, 0.52),
+CAMERA = [(0.0, 26, 5.6, 1.50, 0.0, 0.05, 0.50),      # drifts in from the dark while the mark shape-shifts
+          (3.2, 24, 4.25, 1.36, 0.0, 0.05, 0.50),
+          (5.8, 20, 3.75, 1.28, 0.0, 0.05, 0.50),     # settled as the first status appears
+          (9.3, 2, 3.35, 1.10, 0.0, 0.00, 0.52),      # slow move across the front
+          (12.5, -16, 3.3, 1.05, 0.0, -0.02, 0.52),
+          (14.0, 62, 3.9, 1.10, 0.0, 0.10, 0.50),     # swings past its right side…
+          (15.4, 140, 3.45, 1.15, 0.0, 0.26, 0.52),   # …to three-quarters behind: the subwoofer, lettering in view
+          (17.4, 153, 3.15, 1.08, 0.0, 0.30, 0.52),   # holds there, creeping closer
+          (18.3, 88, 4.15, 1.15, 0.0, 0.14, 0.50),
+          (19.2, 22, 3.9, 1.22, 0.0, 0.04, 0.50),     # and back round to the front
+          (23.85, -8, 3.4, 1.12, 0.0, 0.00, 0.52),
           (25.6, 0, 3.25, 0.98, 0.0, 0.02, 0.58),
           (27.4, 1, 2.00, 0.80, 0.0, 0.04, 0.63),     # pushes in on the screen…
           (28.6, 0, 1.36, 0.74, 0.0, 0.04, 0.66),     # …and simply keeps going
