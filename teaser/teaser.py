@@ -14,7 +14,7 @@ sys.path.insert(0, HERE)
 import minitoo
 from minitoo import D, link, aim
 
-FPS, SECONDS = 24, 30
+FPS, SECONDS = 24, 32
 WIDTH, HEIGHT = 1080, 1920
 LAST = FPS * SECONDS
 HOLD = 3                                   # film frames per animation frame (the real ones run at ~130 ms)
@@ -88,7 +88,8 @@ CAMERA = [(0.0, 26, 5.6, 1.50, 0.0, 0.05, 0.50),      # drifts in from the dark 
           (25.6, 0, 3.25, 0.98, 0.0, 0.02, 0.58),
           (27.4, 1, 2.00, 0.80, 0.0, 0.04, 0.63),     # pushes in on the screen…
           (28.6, 0, 1.36, 0.74, 0.0, 0.04, 0.66),     # …and simply keeps going
-          (30.0, 0, 1.04, 0.72, 0.0, 0.04, 0.665)]
+          (30.0, 0, 1.04, 0.72, 0.0, 0.04, 0.665),
+          (32.0, 0, 0.95, 0.72, 0.0, 0.04, 0.665)]     # holds on the cube, barely drifting, before the fade
 
 
 def ramp(t, a, b):

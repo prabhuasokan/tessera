@@ -16,6 +16,6 @@ widths = [d.textlength(ch, font=big) for ch in word]
 x = (W - (sum(widths) + track * (len(word) - 1))) / 2
 for ch, wd in zip(word, widths):
     d.text((x, H * 0.775), ch, font=big, fill=(250, 244, 236, 255)); x += wd + track
-t = "See what Claude is doing. At a glance."; w = d.textlength(t, font=small)
+t = "Claude Code x DIVOOM MiniToo"; w = d.textlength(t, font=small)
 d.text(((W - w) / 2, H * 0.845), t, font=small, fill=(255, 205, 120, 255))
 im.save("title.png")

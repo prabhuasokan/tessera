@@ -11,7 +11,7 @@ sys.path.insert(0, os.path.join(HERE, "..", "logo"))
 import cube
 from PIL import Image
 
-FPS, LAST = 24, 720
+FPS, LAST = 24, 768
 START = 25.6                      # seconds: when the cube appears on the screen
 LOOP = 4.2                        # seconds per loop at normal speed
 
