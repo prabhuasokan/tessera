@@ -247,6 +247,9 @@ final class LiveStatus: ObservableObject {
     private var slotKeys: [String] = (UserDefaults.standard.stringArray(forKey: "faceKeys") ?? []).count == 3
         ? UserDefaults.standard.stringArray(forKey: "faceKeys")! : ["", "", ""]
     private var slotUsed: [Date] = [.distantPast, .distantPast, .distantPast]
+    private var shownSince = Date.distantPast
+    /// How long each session stays on screen when several are taking turns.
+    static let dwell: TimeInterval = 5
     private var shownSlot: Int? = UserDefaults.standard.object(forKey: "faceShown") as? Int
 
     /// Forgets what the faces hold, so each status is stored afresh the next time it's needed
@@ -409,31 +412,48 @@ final class LiveStatus: ObservableObject {
     private func drive() {
         guard enabled, let device, let s = target else { if showing != nil, sessions.isEmpty { showing = nil }; return }
         if instant {
-            // The picture (state + session name) is stored in a face that is NOT on screen, then switched to.
+            // Each picture (state + session name) is stored in a face that is NOT on screen, then switched to.
             // Storing a hidden face and switching faces are both silent, so LOADING never shows.
+            // With several sessions the display takes turns, a few seconds each; one that needs you takes over.
             guard !storingFaces else { return }
-            let cat: Activity = s.activity == .waiting ? .waiting : s.activity == .done ? .done : .working
-            let key = s.title + "|" + cat.rawValue
-            if key == shownKey { if showing != s.id { showing = s.id }; return }
             let now = Date()
-            if candidate?.key != key { candidate = (key, now) }
-            guard now.timeIntervalSince(candidate!.since) >= (cat == .waiting ? 0.0 : 0.6), !device.busy, now >= retryAfter,
-                  device.link != .notPaired else { return }
+            var pool = sessions.filter { $0.activity == .waiting }
+            if pool.isEmpty { pool = sessions }
+            let want: [(key: String, s: SessionInfo)] = pool.prefix(3).map {
+                let cat: Activity = $0.activity == .waiting ? .waiting : $0.activity == .done ? .done : .working
+                return ($0.title + "|" + cat.rawValue, $0)
+            }
+            guard !want.isEmpty, !device.busy, now >= retryAfter, device.link != .notPaired else { return }
             device.keepOpen = true
-            if let i = slotKeys.firstIndex(of: key) {                       // already on the MiniToo: instant
-                device.lab("show face \(i + 1): \(key)")
-                device.rawFailed = { [weak self] in self?.shownKey = nil; self?.candidate = nil }   // never sent: try again
-                if device.sendRaw(MiniToo.faceSelectCommand(clockId: Self.faces[i].clock)) {
-                    shownKey = key; showing = s.id; shownSlot = i; slotUsed[i] = now
-                    UserDefaults.standard.set(i, forKey: "faceShown")
+            let ready = want.filter { slotKeys.contains($0.key) }
+
+            // 1. what should be on screen right now
+            let current = ready.firstIndex { $0.key == shownKey }
+            var next: (key: String, s: SessionInfo)? = nil
+            if current == nil { next = ready.first }
+            else if ready.count > 1, now.timeIntervalSince(shownSince) >= Self.dwell { next = ready[(current! + 1) % ready.count] }
+            if let n = next, let slot = slotKeys.firstIndex(of: n.key) {
+                device.lab("show face \(slot + 1): \(n.key)")
+                device.rawFailed = { [weak self] in self?.shownKey = nil }          // never sent: try again
+                if device.sendRaw(MiniToo.faceSelectCommand(clockId: Self.faces[slot].clock)) {
+                    shownKey = n.key; showing = n.s.id; shownSlot = slot; shownSince = now; slotUsed[slot] = now
+                    UserDefaults.standard.set(slot, forKey: "faceShown")
                 } else { retryAfter = now.addingTimeInterval(3) }
                 return
             }
-            guard let victim = (0..<3).filter({ $0 != shownSlot }).min(by: { slotUsed[$0] < slotUsed[$1] }),
-                  let blob = blobs[key] ?? StatusArt.blob(cat, title: s.title) else { return }
+            if let c = current, showing != ready[c].s.id { showing = ready[c].s.id }
+
+            // 2. store one missing picture in a face that is neither on screen nor needed
+            guard let miss = want.first(where: { !slotKeys.contains($0.key) }) else { return }
+            if candidate?.key != miss.key { candidate = (miss.key, now) }
+            guard now.timeIntervalSince(candidate!.since) >= (miss.s.activity == .waiting ? 0.0 : 0.6) else { return }
+            let wanted = Set(want.map { $0.key })
+            guard let victim = (0..<3).filter({ $0 != shownSlot && !wanted.contains(slotKeys[$0]) }).min(by: { slotUsed[$0] < slotUsed[$1] }),
+                  let cat = Activity(rawValue: String(miss.key.split(separator: "|").last ?? "")),
+                  let blob = blobs[miss.key] ?? StatusArt.blob(cat, title: miss.s.title) else { return }
             if blobs.count > 60 { blobs.removeAll() }
-            blobs[key] = blob
-            let f = Self.faces[victim]
+            blobs[miss.key] = blob
+            let key = miss.key, f = Self.faces[victim]
             let clean = "{\"Command\":\"Channel/CleanCustom\",\"CustomPageIndex\":\(f.page),\"ClockId\":\(f.clock),\"ParentClockId\":0,\"ParentItemId\":\"\",\"DeviceId\":0}"
             guard device.sendRaw([0x01] + Array(clean.utf8)) else { retryAfter = now.addingTimeInterval(3); return }
             storingFaces = true
