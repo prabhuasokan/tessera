@@ -18,6 +18,13 @@ enum Main {
             CGImageDestinationAddImage(dest, out, nil)
             exit(CGImageDestinationFinalize(dest) ? 0 : 1)
         }
+        // Tessera --clock <out.png>   draws the idle clock's picture for the current time
+        if a.count >= 3, a[1] == "--clock" {
+            guard let img = StatusArt.clockFrame(Date()),
+                  let dest = CGImageDestinationCreateWithURL(URL(fileURLWithPath: a[2]) as CFURL, UTType.png.identifier as CFString, 1, nil) else { exit(1) }
+            CGImageDestinationAddImage(dest, img, nil)
+            exit(CGImageDestinationFinalize(dest) ? 0 : 1)
+        }
         // Tessera --status-sheet <out.png> [title]   draws every status animation's frames into one picture
         if a.count >= 3, a[1] == "--status-sheet" {
             let title = a.count > 3 ? a[3] : "Divoom device setup"
@@ -81,6 +88,7 @@ struct TesseraApp: App {
                 Toggle("Choose the Session with the Joystick", isOn: $live.manual)
                 Button("Next Session") { live.flip(1) }.keyboardShortcut("]").disabled(!live.manual)
                 Button("Previous Session") { live.flip(-1) }.keyboardShortcut("[").disabled(!live.manual)
+                Toggle("Show the Time When No Session Is Active", isOn: $live.showClock)
                 Toggle("Silent Status (No LOADING)", isOn: $live.instant)
                 Button("Refresh Status Pictures on the MiniToo") { live.storeFaces() }.disabled(device.busy || live.storingFaces)
                 Toggle("Calm Status (Fewer Updates, No Animation)", isOn: $live.calm).disabled(live.instant)

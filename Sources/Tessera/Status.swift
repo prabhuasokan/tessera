@@ -203,6 +203,43 @@ enum StatusArt {
         return small.makeImage()
     }
 
+    /// One frame of the idle clock: the time, large, with the date under it.
+    static func clockFrame(_ date: Date) -> CGImage? {
+        let scale = 2, w = Pixelator.width * scale, h = Pixelator.height * scale
+        let space = CGColorSpace(name: CGColorSpace.sRGB)!
+        guard let ctx = CGContext(data: nil, width: w, height: h, bitsPerComponent: 8, bytesPerRow: w * 4, space: space,
+                                  bitmapInfo: CGImageAlphaInfo.noneSkipLast.rawValue) else { return nil }
+        ctx.setFillColor(CGColor(srgbRed: 0.024, green: 0.02, blue: 0.031, alpha: 1))
+        ctx.fill(CGRect(x: 0, y: 0, width: w, height: h))
+        ctx.translateBy(x: 0, y: CGFloat(h)); ctx.scaleBy(x: 1, y: -1)
+        let tf = DateFormatter(); tf.setLocalizedDateFormatFromTemplate("jmm")
+        var time = tf.string(from: date), suffix = ""
+        for s in [tf.amSymbol ?? "AM", tf.pmSymbol ?? "PM"] where time.contains(s) {
+            suffix = s; time = time.replacingOccurrences(of: s, with: "").trimmingCharacters(in: .whitespaces)
+        }
+        let df = DateFormatter(); df.setLocalizedDateFormatFromTemplate("EEEdMMM")
+        let previous = NSGraphicsContext.current
+        NSGraphicsContext.current = NSGraphicsContext(cgContext: ctx, flipped: true)
+        let centred = NSMutableParagraphStyle(); centred.alignment = .center
+        func rounded(_ size: CGFloat, _ weight: NSFont.Weight) -> NSFont {
+            let f = NSFont.monospacedDigitSystemFont(ofSize: size, weight: weight)
+            return f.fontDescriptor.withDesign(.rounded).flatMap { NSFont(descriptor: $0, size: size) } ?? f
+        }
+        let mint = NSColor(srgbRed: 0.55, green: 1.0, blue: 0.82, alpha: 1)
+        (time as NSString).draw(with: CGRect(x: 0, y: 58, width: Double(w), height: 110), options: [.usesLineFragmentOrigin],
+                                attributes: [.font: rounded(time.count > 4 ? 92 : 104, .semibold), .foregroundColor: NSColor.white, .paragraphStyle: centred])
+        let under = (suffix.isEmpty ? "" : suffix + "  ·  ") + df.string(from: date)
+        (under as NSString).draw(with: CGRect(x: 0, y: 176, width: Double(w), height: 30), options: [.usesLineFragmentOrigin],
+                                 attributes: [.font: rounded(22, .medium), .foregroundColor: mint, .paragraphStyle: centred])
+        NSGraphicsContext.current = previous
+        guard let big = ctx.makeImage(),
+              let small = CGContext(data: nil, width: Pixelator.width, height: Pixelator.height, bitsPerComponent: 8, bytesPerRow: Pixelator.width * 4,
+                                    space: space, bitmapInfo: CGImageAlphaInfo.noneSkipLast.rawValue) else { return nil }
+        small.interpolationQuality = .high
+        small.draw(big, in: CGRect(x: 0, y: 0, width: Pixelator.width, height: Pixelator.height))
+        return small.makeImage()
+    }
+
     static func blob(_ a: Activity, title: String) -> Data? {
         Blob.make(frames: frames(a, title: title), ms: frameMS, quality: 0.5)
     }
@@ -273,6 +310,75 @@ final class LiveStatus: ObservableObject {
     /// How long each session stays on screen when several are taking turns.
     static let dwell: TimeInterval = 5
     private var shownSlot: Int? = UserDefaults.standard.object(forKey: "faceShown") as? Int
+
+    /// Stores a picture in a face that is not on screen. Nothing else is sent until the MiniToo has settled.
+    private func storeHidden(_ device: MiniToo, slot victim: Int, key: String, blob: Data, failed: (() -> Void)? = nil) {
+        let f = Self.faces[victim]
+        let clean = "{\"Command\":\"Channel/CleanCustom\",\"CustomPageIndex\":\(f.page),\"ClockId\":\(f.clock),\"ParentClockId\":0,\"ParentItemId\":\"\",\"DeviceId\":0}"
+        guard device.sendRaw([0x01] + Array(clean.utf8)) else { retryAfter = Date().addingTimeInterval(3); failed?(); return }
+        storingFaces = true
+        slotKeys[victim] = ""
+        UserDefaults.standard.set(slotKeys, forKey: "faceKeys")
+        DispatchQueue.main.asyncAfter(deadline: .now() + 1.2) { [weak self] in
+            device.storeFace(page: f.page, clockId: f.clock, blob: blob) { ok in
+                guard let self else { return }
+                self.storingFaces = false
+                if ok {
+                    self.slotKeys[victim] = key; self.slotUsed[victim] = Date()
+                    self.slotReadyAt[victim] = Date().addingTimeInterval(Self.settleAfterStore)
+                    // …and nothing at all is sent meanwhile: not another picture, not a switch to a different
+                    // face. The MiniToo is still saving, and disturbing it then is when LOADING slips out.
+                    self.retryAfter = Date().addingTimeInterval(Self.settleAfterStore)
+                    UserDefaults.standard.set(self.slotKeys, forKey: "faceKeys")
+                } else { self.retryAfter = Date().addingTimeInterval(6); failed?() }
+            }
+        }
+    }
+
+    // MARK: the clock, shown when no session is active
+
+    /// Show the time when no Claude session is active.
+    @Published var showClock: Bool = UserDefaults.standard.object(forKey: "idleClock") as? Bool ?? true {
+        didSet { UserDefaults.standard.set(showClock, forKey: "idleClock") }
+    }
+    /// The clock is an animation with one frame per minute, each frame held for 60 seconds. It is stored in a hidden
+    /// face and switched to exactly as its first minute begins; a fresh one replaces it before it runs out.
+    static let clockFrames = 12
+    private var clockNext: (start: Int, key: String)?
+
+    private func driveClock(_ device: MiniToo) {
+        if showing != nil { showing = nil }
+        guard showClock, !storingFaces else { return }
+        let now = Date(), t = now.timeIntervalSince1970, m = Int(t / 60)
+        guard !device.busy, now >= retryAfter, device.link != .notPaired else { return }
+        device.keepOpen = true
+        var shownStart: Int? = nil
+        if let k = shownKey, k.hasPrefix("clock|") { shownStart = Int(k.dropFirst(6)) }
+
+        if let n = clockNext {
+            guard let slot = slotKeys.firstIndex(of: n.key) else { clockNext = nil; return }
+            let late = t - Double(n.start * 60)
+            guard slotReadyAt[slot] <= now, late >= 0 else { return }          // wait for its minute to begin
+            clockNext = nil
+            guard late < 4 else { return }                                      // missed the moment: make another
+            device.lab("show face \(slot + 1): \(n.key)")
+            device.rawFailed = { [weak self] in self?.shownKey = nil }
+            if device.sendRaw(MiniToo.faceSelectCommand(clockId: Self.faces[slot].clock)) {
+                shownKey = n.key; shownSlot = slot; shownSince = now; slotUsed[slot] = now
+                UserDefaults.standard.set(slot, forKey: "faceShown")
+            }
+            return
+        }
+        // make a new one when nothing is showing the time, or the one on screen is about to run out
+        if let st = shownStart, m < st + Self.clockFrames - 3 { return }
+        let start = m + (t - Double(m * 60) < 40 ? 1 : 2)
+        let frames = (0..<Self.clockFrames).compactMap { StatusArt.clockFrame(Date(timeIntervalSince1970: Double((start + $0) * 60))) }
+        guard frames.count == Self.clockFrames, let blob = Blob.make(frames: frames, ms: 60_000, quality: 0.6),
+              let victim = (0..<3).filter({ $0 != shownSlot }).min(by: { slotUsed[$0] < slotUsed[$1] }) else { return }
+        let key = "clock|\(start)"
+        clockNext = (start, key)
+        storeHidden(device, slot: victim, key: key, blob: blob) { [weak self] in self?.clockNext = nil }
+    }
 
     /// Forgets what the faces hold, so each status is stored afresh the next time it's needed
     /// (for when the MiniToo has lost them, e.g. the phone app replaced a face).
@@ -415,7 +521,9 @@ final class LiveStatus: ObservableObject {
 
     private func prune() {
         let now = Date()
-        let kept = sessions.filter { now.timeIntervalSince($0.updated) < ($0.activity == .done ? 600 : 1800) }
+        // Done lingers a few minutes; a session waiting for you stays; one that has said nothing for a while
+        // (interrupted or closed without reporting it) is dropped rather than left showing Working for ever.
+        let kept = sessions.filter { now.timeIntervalSince($0.updated) < ($0.activity == .done ? 180 : $0.activity == .waiting ? 1800 : 300) }
         if kept.count != sessions.count { sessions = kept }
     }
 
@@ -433,7 +541,9 @@ final class LiveStatus: ObservableObject {
     }
 
     private func drive() {
-        guard enabled, let device, let s = target else { if showing != nil, sessions.isEmpty { showing = nil }; return }
+        guard enabled, let device else { return }
+        if instant, sessions.isEmpty { driveClock(device); return }
+        guard let s = target else { if showing != nil, sessions.isEmpty { showing = nil }; return }
         if instant {
             // Each picture (state + session name) is stored in a face that is NOT on screen, then switched to.
             // Storing a hidden face and switching faces are both silent, so LOADING never shows.
@@ -496,26 +606,7 @@ final class LiveStatus: ObservableObject {
                   let blob = blobs[miss.key] ?? StatusArt.blob(cat, title: miss.s.title) else { return }
             if blobs.count > 60 { blobs.removeAll() }
             blobs[miss.key] = blob
-            let key = miss.key, f = Self.faces[victim]
-            let clean = "{\"Command\":\"Channel/CleanCustom\",\"CustomPageIndex\":\(f.page),\"ClockId\":\(f.clock),\"ParentClockId\":0,\"ParentItemId\":\"\",\"DeviceId\":0}"
-            guard device.sendRaw([0x01] + Array(clean.utf8)) else { retryAfter = now.addingTimeInterval(3); return }
-            storingFaces = true
-            slotKeys[victim] = ""
-            UserDefaults.standard.set(slotKeys, forKey: "faceKeys")
-            DispatchQueue.main.asyncAfter(deadline: .now() + 1.2) { [weak self] in
-                device.storeFace(page: f.page, clockId: f.clock, blob: blob) { ok in
-                    guard let self else { return }
-                    self.storingFaces = false
-                    if ok {
-                        self.slotKeys[victim] = key; self.slotUsed[victim] = Date()
-                        self.slotReadyAt[victim] = Date().addingTimeInterval(Self.settleAfterStore)
-                        // …and nothing at all is sent meanwhile: not another picture, not a switch to a different
-                        // face. The MiniToo is still saving, and disturbing it then is when LOADING slips out.
-                        self.retryAfter = Date().addingTimeInterval(Self.settleAfterStore)
-                        UserDefaults.standard.set(self.slotKeys, forKey: "faceKeys")
-                    } else { self.retryAfter = Date().addingTimeInterval(6) }
-                }
-            }
+            storeHidden(device, slot: victim, key: miss.key, blob: blob)
             return
         }
         let shown: Activity = !calm || s.activity == .waiting || s.activity == .done ? s.activity : .working
