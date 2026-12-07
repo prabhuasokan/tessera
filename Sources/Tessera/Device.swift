@@ -159,7 +159,7 @@ final class MiniToo: NSObject, ObservableObject, IOBluetoothRFCOMMChannelDelegat
         if let open = channel, open.isOpen() {           // already connected: go straight to the upload
             status = "Sending…"
             arm(8, "The MiniToo didn't answer. Close the Divoom app on your phone and try again.")
-            if !send([0x8b, 0x00] + totalBytes) { finish(false, "The connection dropped while sending.") }
+            if !sendStart() { finish(false, "The connection dropped while sending.") }
             return
         }
         channel = nil
@@ -178,7 +178,10 @@ final class MiniToo: NSObject, ObservableObject, IOBluetoothRFCOMMChannelDelegat
         if opening {                                           // opened for a brightness change, not an upload
             opening = false
             if error == kIOReturnSuccess {
-                DispatchQueue.main.asyncAfter(deadline: .now() + 0.3) { [weak self] in self?.flushBrightness() }
+                DispatchQueue.main.asyncAfter(deadline: .now() + 0.3) { [weak self] in
+                    self?.flushBrightness()
+                    if let p = self?.pendingRaw { self?.pendingRaw = nil; _ = self?.sendRaw(p) }
+                }
             } else {
                 channel = nil; brightnessDue = false
                 lastError = "Couldn't open the control channel. Close the Divoom app on your phone and try again."
@@ -193,13 +196,56 @@ final class MiniToo: NSObject, ObservableObject, IOBluetoothRFCOMMChannelDelegat
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.4) { [weak self] in
             guard let self, self.busy, !self.acked else { return }
             self.inbox = Data()
-            if !self.send([0x8b, 0x00] + self.totalBytes) { self.finish(false, "The connection dropped while sending.") }
+            if !self.sendStart() { self.finish(false, "The connection dropped while sending.") }
         }
     }
 
+    /// Lab: when set, everything the MiniToo says is appended here as hex (for working out new commands).
+    var labLog: URL?
+    private var pendingRaw: [UInt8]?
+    func lab(_ line: String) {
+        guard let url = labLog, let d = (line + "\n").data(using: .utf8) else { return }
+        if let h = try? FileHandle(forWritingTo: url) { h.seekToEndOfFile(); h.write(d); try? h.close() } else { try? d.write(to: url) }
+    }
+    /// Lab: sends one raw command over the channel live status already holds open.
+    func sendRaw(_ payload: [UInt8]) -> Bool {
+        if !busy, !opening, !(channel?.isOpen() ?? false) {      // nothing open: connect, then send
+            refresh()
+            guard let d = device, d.isConnected() else { lab("! MiniToo not connected"); return false }
+            channel = nil
+            var ch: IOBluetoothRFCOMMChannel? = nil
+            guard d.openRFCOMMChannelAsync(&ch, withChannelID: Self.channelID, delegate: self) == kIOReturnSuccess else { lab("! open failed"); return false }
+            channel = ch; opening = true; pendingRaw = payload
+            lab("(opening channel)")
+            return true
+        }
+        guard !busy, !opening, let c = channel, c.isOpen() else { lab("! not sent: busy \(busy) opening \(opening) channel \(channel == nil ? "nil" : (channel!.isOpen() ? "open" : "not open")) keepOpen \(keepOpen)"); return false }
+        let ok = send(payload)
+        lab("> " + payload.prefix(40).map { String(format: "%02x", $0) }.joined() + (payload.count > 40 ? "… (\(payload.count) bytes)" : "") + (ok ? "" : "  WRITE FAILED"))
+        return ok
+    }
+
     func rfcommChannelData(_ rfcommChannel: IOBluetoothRFCOMMChannel!, data dataPointer: UnsafeMutableRawPointer!, length dataLength: Int) {
+        if labLog != nil {
+            let d = Data(bytes: dataPointer, count: dataLength)
+            if d.range(of: Data([0x04, 0xf7, 0x55])) == nil || d.count > 20 { lab("< " + d.map { String(format: "%02x", $0) }.joined()) }
+        }
         guard busy else { return }
         inbox.append(Data(bytes: dataPointer, count: dataLength))
+        if faceJSON != nil, !acked {
+            if faceStage == 1, inbox.range(of: Data([0x04, 0xbd, 0x55, 0x30])) != nil {          // "send me that file"
+                faceStage = 2; inbox = Data()
+                arm(8, "The MiniToo asked for the picture but didn't get ready for it.")
+                if !send([0xbe, 0x00] + totalBytes + [UInt8(faceId.count)] + faceId) { finish(false, "The connection dropped while sending.") }
+            } else if faceStage == 2, inbox.range(of: Data([0x04, 0xbe, 0x55, 0x00])) != nil {   // "ready, send the pieces"
+                acked = true; inbox = Data()
+                watchdog?.invalidate()
+                let t = Timer(timeInterval: 0.02, repeats: true) { [weak self] _ in self?.sendNextChunk() }
+                RunLoop.main.add(t, forMode: .common)
+                streamTimer = t
+            }
+            return
+        }
         if !acked, inbox.range(of: Data([0x04, 0x8b, 0x55])) != nil {
             acked = true
             inbox = Data()
@@ -213,8 +259,38 @@ final class MiniToo: NSObject, ObservableObject, IOBluetoothRFCOMMChannelDelegat
     }
 
     func rfcommChannelClosed(_ rfcommChannel: IOBluetoothRFCOMMChannel!) {
+        lab("(channel closed by the MiniToo or the Mac)")
         opening = false
         if busy { finish(false, "The connection dropped while sending.") } else { channel = nil }
+    }
+
+    // MARK: storing a picture in one of the MiniToo's three custom faces
+
+    private var faceJSON: [UInt8]?
+    private var faceId = [UInt8]()
+    private var faceStage = 0
+    private var chunkOp: UInt8 = 0x8b
+
+    /// Stores an animation in a custom face (page 0–2, ClockId 984/986/988). Once stored, the face can be
+    /// shown with `selectFace` without sending any picture data, so the MiniToo never shows LOADING for it.
+    func storeFace(page: Int, clockId: Int, blob: Data, done: ((Bool) -> Void)? = nil) {
+        guard !busy, !opening else { done?(false); return }
+        let id = "tessera-\(page)-\(Int(Date().timeIntervalSince1970) % 1_000_000)"
+        let json = "{\"Command\":\"Channel/SetCustom\",\"CustomPageIndex\":\(page),\"CustomId\":0,\"FileId\":\"\(id)\",\"ClockId\":\(clockId),\"ParentClockId\":0,\"ParentItemId\":\"\",\"LcdIndependence\":0,\"LcdIndex\":0,\"Language\":\"en\",\"DeviceId\":0}"
+        faceJSON = [0x01] + Array(json.utf8)
+        faceId = Array(id.utf8)
+        lab("(storing face page \(page), \(blob.count) bytes, id \(id))")
+        push(blob) { [weak self] ok in self?.lab("(store face finished: \(ok))"); done?(ok) }
+    }
+
+    static func faceSelectCommand(clockId: Int) -> [UInt8] {
+        [0x01] + Array("{\"Command\":\"Channel/SetClockSelectId\",\"ClockId\":\(clockId),\"DeviceId\":0,\"ParentClockId\":0,\"ParentItemId\":\"\",\"PageIndex\":0,\"LcdIndependence\":0,\"LcdIndex\":0,\"Language\":\"en\"}".utf8)
+    }
+
+    private func sendStart() -> Bool {
+        if let j = faceJSON { faceStage = 1; chunkOp = 0xbe; return send(j) }
+        chunkOp = 0x8b
+        return send([0x8b, 0x00] + totalBytes)
     }
 
     // MARK: sending
@@ -227,7 +303,7 @@ final class MiniToo: NSObject, ObservableObject, IOBluetoothRFCOMMChannelDelegat
     private func sendNextChunk() {
         guard busy, offset < blob.count else { return }
         let n = min(Self.chunkSize, blob.count - offset)
-        let ok = send([0x8b, 0x01] + totalBytes + [UInt8(index & 0xff), UInt8(index >> 8)] + Array(blob[offset..<offset + n]))
+        let ok = send([chunkOp, 0x01] + totalBytes + [UInt8(index & 0xff), UInt8(index >> 8)] + Array(blob[offset..<offset + n]))
         guard ok else { finish(false, "The connection dropped while sending."); return }
         offset += n; index += 1
         progress = Double(offset) / Double(blob.count)
@@ -271,6 +347,7 @@ final class MiniToo: NSObject, ObservableObject, IOBluetoothRFCOMMChannelDelegat
         watchdog?.invalidate(); watchdog = nil
         progress = nil
         blob = []
+        faceJSON = nil; faceStage = 0
         if !(ok && keepOpen) {
             let c = channel
             channel = nil

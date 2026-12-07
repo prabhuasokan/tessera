@@ -285,8 +285,41 @@ final class LiveStatus: ObservableObject {
     private func tick() {
         ingest()
         prune()
-        drive()
+        if !runLab() { drive() }
         writeState()
+    }
+
+    /// Lab mode, for working out new MiniToo commands: while `lab/hold` exists, live pushes pause and each line
+    /// of `lab/queue.txt` ("<hex payload>" or "wait <seconds>") is sent in turn; replies land in `lab/log.txt`.
+    private var labSteps: [String] = []
+    private var labNext = Date.distantPast
+    private func runLab() -> Bool {
+        let fm = FileManager.default, lab = home.appendingPathComponent("lab", isDirectory: true)
+        guard fm.fileExists(atPath: lab.appendingPathComponent("hold").path) else { device?.labLog = nil; labSteps = []; return false }
+        device?.labLog = lab.appendingPathComponent("log.txt")
+        device?.keepOpen = true
+        let queue = lab.appendingPathComponent("queue.txt")
+        if let text = try? String(contentsOf: queue, encoding: .utf8) {
+            try? fm.removeItem(at: queue)
+            labSteps += text.split(separator: "\n").map { $0.trimmingCharacters(in: .whitespaces) }.filter { !$0.isEmpty }
+        }
+        guard !labSteps.isEmpty, Date() >= labNext, let device, !device.busy else { return true }
+        let step = labSteps.removeFirst()
+        if step.hasPrefix("wait ") { labNext = Date().addingTimeInterval(Double(step.dropFirst(5)) ?? 1); device.lab("… " + step); return true }
+        if step.hasPrefix("face ") {                    // face <page> <clockId> <activity>
+            let parts = step.split(separator: " ")
+            if parts.count == 4, let page = Int(parts[1]), let clock = Int(parts[2]), let act = Activity(rawValue: String(parts[3])),
+               let blob = StatusArt.blob(act, title: "Claude") {
+                device.storeFace(page: page, clockId: clock, blob: blob)
+            } else { device.lab("! bad face step: " + step) }
+            labNext = Date().addingTimeInterval(1)
+            return true
+        }
+        var bytes = [UInt8](); var i = step.startIndex
+        while let j = step.index(i, offsetBy: 2, limitedBy: step.endIndex), let b = UInt8(step[i..<j], radix: 16) { bytes.append(b); i = j }
+        if !bytes.isEmpty { _ = device.sendRaw(bytes) }
+        labNext = Date().addingTimeInterval(0.3)
+        return true
     }
 
     /// Mirrors what Tessera currently believes into state.json, for troubleshooting and for other tools to read.
