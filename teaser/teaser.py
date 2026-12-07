@@ -24,7 +24,8 @@ SHOW = [(1.0, "logo"), (3.6, "thinking"), (5.6, "reading"), (7.6, "searching"), 
         (17.6, "working"), (19.6, "remembering"), (21.6, "waiting"), (23.6, "done"), (25.6, "reactor")]
 LOGO = os.path.join(HERE, "..", "logo", "flow-frames")          # the shape-shifting mark (60 frames at 80 ms)
 ENDING = os.path.join(HERE, "ending")                            # the cube of lights, speeding up (from ending.py)
-HANDOFF, FALL = 27.3, 27.45                # when the sharp cube takes over from the screen, and when the device drops away
+HANDOFF = 27.3                             # when the sharp cube takes over from the one on the screen
+DARK = (27.2, 28.5)                        # the lights go down over this stretch, so the computer melts into the black
 WOOFER = (12.6, 17.3)                       # the subwoofer works hard while the camera is behind it
 BEAT = 0.5                                  # the subwoofer pulses twice a second
 
@@ -84,7 +85,7 @@ CAMERA = [(0.0, 26, 5.6, 1.50, 0.0, 0.05, 0.50),      # drifts in from the dark
           (23.6, -8, 3.4, 1.12, 0.0, 0.00, 0.52),
           (25.6, 0, 3.25, 0.98, 0.0, 0.02, 0.58),
           (27.4, 1, 2.00, 0.80, 0.0, 0.04, 0.63),     # pushes in on the screen…
-          (28.6, 0, 1.36, 0.74, 0.0, 0.04, 0.66),     # …and keeps going once the device has fallen away
+          (28.6, 0, 1.36, 0.74, 0.0, 0.04, 0.66),     # …and simply keeps going
           (30.0, 0, 1.04, 0.72, 0.0, 0.04, 0.665)]
 
 
@@ -101,20 +102,29 @@ def animate(root):
     stick, rad = bpy.data.objects["Stick"], bpy.data.objects["Radiator"]
     rest_y = rad.location.y
     flicks = [at for at, name in SHOW if name not in ("logo", "done", "reactor")]
+    lamps = [(l, l.energy) for l in bpy.data.lights]
+    glass = bpy.data.materials["ScreenLit"].node_tree.nodes["Principled BSDF"].inputs["Emission Strength"]
+    glass_full = glass.default_value
     for f in range(1, LAST + 1):
         t = (f - 1) / FPS
         # the device drifts very slightly, as if weightless
         calm = 1 - ramp(t, 24.6, 26.6)                       # it comes to rest for the final push-in
-        drop = max(0.0, t - FALL)                            # then it falls out from behind the cube
-        root.location = (0.25 * drop ** 2, 0, 0.028 * calm * math.sin(2 * math.pi * t / 5.0) - 7.5 * drop ** 2)
-        root.rotation_euler = (D(1.2) * calm * math.sin(2 * math.pi * t / 6.3) + D(70) * drop ** 2, D(-25) * drop ** 2,
-                               D(2.2) * calm * math.sin(2 * math.pi * t / 7.7))
+        root.location = (0, 0, 0.028 * calm * math.sin(2 * math.pi * t / 5.0))
+        root.rotation_euler = (D(1.2) * calm * math.sin(2 * math.pi * t / 6.3), 0, D(2.2) * calm * math.sin(2 * math.pi * t / 7.7))
         root.keyframe_insert("location", frame=f); root.keyframe_insert("rotation_euler", frame=f)
         # camera
         a, r, h, tx, ty, tz = spline(CAMERA, t)
         cam.location = (tx + r * math.sin(D(a)), ty - r * math.cos(D(a)), h)
         aim(cam, (tx, ty, tz))
         cam.keyframe_insert("location", frame=f); cam.keyframe_insert("rotation_euler", frame=f)
+        # The ending: nothing falls or cuts. The camera simply keeps going in, the lights go down, and the computer
+        # is lost in the dark, until all that is left to look at is the cube.
+        k = 1 - ramp(t, DARK[0], DARK[1]); k = k * k * (3 - 2 * k)
+        for lamp, full in lamps:
+            lamp.energy = full * k
+            lamp.keyframe_insert("energy", frame=f)
+        glass.default_value = glass_full * (1 - ramp(t, HANDOFF, HANDOFF + 0.4))     # the sharp copy has taken over by then
+        glass.keyframe_insert("default_value", frame=f)
         # joystick: a quick flick to the right with each change of picture, then it springs back
         lean = 0.0
         for at in flicks:
@@ -133,8 +143,8 @@ def animate(root):
 
 
 def cube_card():
-    """A sharp copy of the cube, exactly where the MiniToo's screen is. It appears at the hand-off and stays put
-    when the device falls, so the cube is left hanging alone in the dark."""
+    """A sharp copy of the cube, exactly where the MiniToo's screen is. It takes over at the hand-off, so the cube
+    stays crisp as the camera closes in and the computer around it fades into the dark."""
     from mathutils import Matrix
     scr = bpy.data.objects["Screen"]
     bpy.context.view_layer.update()
@@ -159,6 +169,11 @@ def cube_card():
     m.node_tree.links.new(tex.outputs["Color"], b.inputs["Emission Color"])
     b.inputs["Emission Strength"].default_value = 2.2
     me.materials.clear(); me.materials.append(m)
+    for flag in ("visible_diffuse", "visible_glossy", "visible_transmission"):     # it shows, but lights nothing around it
+        try:
+            setattr(card, flag, False)
+        except Exception:
+            pass
     card.hide_render = True; card.keyframe_insert("hide_render", frame=first - 1)
     card.hide_render = False; card.keyframe_insert("hide_render", frame=first)
 
