@@ -248,6 +248,8 @@ final class LiveStatus: ObservableObject {
         ? UserDefaults.standard.stringArray(forKey: "faceKeys")! : ["", "", ""]
     private var slotUsed: [Date] = [.distantPast, .distantPast, .distantPast]
     private var shownSince = Date.distantPast
+    private var slotReadyAt: [Date] = [.distantPast, .distantPast, .distantPast]
+    static let settleAfterStore: TimeInterval = 2
     /// How long each session stays on screen when several are taking turns.
     static let dwell: TimeInterval = 5
     private var shownSlot: Int? = UserDefaults.standard.object(forKey: "faceShown") as? Int
@@ -425,7 +427,9 @@ final class LiveStatus: ObservableObject {
             }
             guard !want.isEmpty, !device.busy, now >= retryAfter, device.link != .notPaired else { return }
             device.keepOpen = true
-            let ready = want.filter { slotKeys.contains($0.key) }
+            // A face is only switched to once the MiniToo has had a moment to finish saving it: switching the
+            // instant the last piece lands is when its LOADING screen could still slip through.
+            let ready = want.filter { w in slotKeys.firstIndex(of: w.key).map { slotReadyAt[$0] <= now } ?? false }
 
             // 1. what should be on screen right now
             let current = ready.firstIndex { $0.key == shownKey }
@@ -465,6 +469,7 @@ final class LiveStatus: ObservableObject {
                     self.storingFaces = false
                     if ok {
                         self.slotKeys[victim] = key; self.slotUsed[victim] = Date()
+                        self.slotReadyAt[victim] = Date().addingTimeInterval(Self.settleAfterStore)
                         UserDefaults.standard.set(self.slotKeys, forKey: "faceKeys")
                     } else { self.retryAfter = Date().addingTimeInterval(6) }
                 }
