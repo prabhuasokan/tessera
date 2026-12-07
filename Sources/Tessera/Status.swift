@@ -336,7 +336,10 @@ final class LiveStatus: ObservableObject {
         if let w = sessions.first(where: { $0.activity == .waiting }) { return w }
         // calm mode stays with the session already on screen while it is still busy, instead of
         // hopping between sessions each time one of them does something
-        if calm, let cur = sessions.first(where: { $0.id == showing && $0.activity != .done }) { return cur }
+        // …but only while that session keeps showing signs of life, so a session that went quiet
+        // (interrupted, or closed without saying so) can't hold the screen
+        if calm, let cur = sessions.first(where: { $0.id == showing && $0.activity != .done }),
+           Date().timeIntervalSince(cur.updated) < 90 { return cur }
         return sessions.first { $0.activity != .done } ?? sessions.first
     }
 
