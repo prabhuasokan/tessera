@@ -317,7 +317,9 @@ final class LiveStatus: ObservableObject {
     private var labNext = Date.distantPast
     private func runLab() -> Bool {
         let fm = FileManager.default, lab = home.appendingPathComponent("lab", isDirectory: true)
-        guard fm.fileExists(atPath: lab.appendingPathComponent("hold").path) else { device?.labLog = nil; labSteps = []; return false }
+        guard fm.fileExists(atPath: lab.appendingPathComponent("hold").path) else {
+            device?.labLog = home.appendingPathComponent("activity.log"); labSteps = []; return false     // everyday log
+        }
         device?.labLog = lab.appendingPathComponent("log.txt")
         device?.keepOpen = true
         let queue = lab.appendingPathComponent("queue.txt")
@@ -369,6 +371,7 @@ final class LiveStatus: ObservableObject {
                   let sid = e["session_id"] as? String else { continue }
             let event = e["hook_event_name"] as? String ?? ""
             if event == "SessionEnd" { list.removeAll { $0.id == sid }; continue }
+            device?.lab("event \(event) \(e["tool_name"] as? String ?? "") [\(Self.title(for: e).prefix(24))] -> \(Activity.from(event: e)?.rawValue ?? "-")")
             guard let activity = Activity.from(event: e) else { continue }
             if let i = list.firstIndex(where: { $0.id == sid }) {
                 list[i].activity = activity; list[i].updated = when
@@ -414,6 +417,8 @@ final class LiveStatus: ObservableObject {
                   device.link != .notPaired else { return }
             device.keepOpen = true
             if let i = slotKeys.firstIndex(of: key) {                       // already on the MiniToo: instant
+                device.lab("show face \(i + 1): \(key)")
+                device.rawFailed = { [weak self] in self?.shownKey = nil; self?.candidate = nil }   // never sent: try again
                 if device.sendRaw(MiniToo.faceSelectCommand(clockId: Self.faces[i].clock)) {
                     shownKey = key; showing = s.id; shownSlot = i; slotUsed[i] = now
                     UserDefaults.standard.set(i, forKey: "faceShown")

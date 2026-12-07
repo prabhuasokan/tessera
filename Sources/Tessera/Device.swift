@@ -175,6 +175,7 @@ final class MiniToo: NSObject, ObservableObject, IOBluetoothRFCOMMChannelDelegat
     // MARK: channel events
 
     func rfcommChannelOpenComplete(_ rfcommChannel: IOBluetoothRFCOMMChannel!, status error: IOReturn) {
+        lab("(channel open complete, status \(error))")
         if opening {                                           // opened for a brightness change, not an upload
             opening = false
             if error == kIOReturnSuccess {
@@ -184,6 +185,7 @@ final class MiniToo: NSObject, ObservableObject, IOBluetoothRFCOMMChannelDelegat
                 }
             } else {
                 channel = nil; brightnessDue = false
+                if pendingRaw != nil { pendingRaw = nil; rawFailed?() }
                 lastError = "Couldn't open the control channel. Close the Divoom app on your phone and try again."
             }
             return
@@ -202,9 +204,14 @@ final class MiniToo: NSObject, ObservableObject, IOBluetoothRFCOMMChannelDelegat
 
     /// Lab: when set, everything the MiniToo says is appended here as hex (for working out new commands).
     var labLog: URL?
+    /// Called when a command that was waiting for the channel to open never got sent.
+    var rawFailed: (() -> Void)?
     private var pendingRaw: [UInt8]?
+    private static let clock: DateFormatter = { let f = DateFormatter(); f.dateFormat = "HH:mm:ss.SSS"; return f }()
     func lab(_ line: String) {
-        guard let url = labLog, let d = (line + "\n").data(using: .utf8) else { return }
+        let stamp = Self.clock.string(from: Date())
+        guard let url = labLog, let d = (stamp + " " + line + "\n").data(using: .utf8) else { return }
+        if let size = (try? FileManager.default.attributesOfItem(atPath: url.path))?[.size] as? Int, size > 400_000 { try? FileManager.default.removeItem(at: url) }
         if let h = try? FileHandle(forWritingTo: url) { h.seekToEndOfFile(); h.write(d); try? h.close() } else { try? d.write(to: url) }
     }
     /// Lab: sends one raw command over the channel live status already holds open.
@@ -217,6 +224,13 @@ final class MiniToo: NSObject, ObservableObject, IOBluetoothRFCOMMChannelDelegat
             guard d.openRFCOMMChannelAsync(&ch, withChannelID: Self.channelID, delegate: self) == kIOReturnSuccess else { lab("! open failed"); return false }
             channel = ch; opening = true; pendingRaw = payload
             lab("(opening channel)")
+            DispatchQueue.main.asyncAfter(deadline: .now() + 5) { [weak self] in
+                guard let self, self.opening, self.pendingRaw != nil else { return }
+                self.lab("! channel never opened; giving up on this command")
+                self.opening = false; self.pendingRaw = nil
+                let c = self.channel; self.channel = nil; c?.setDelegate(nil); _ = c?.close()
+                self.rawFailed?()
+            }
             return true
         }
         guard !busy, !opening, let c = channel, c.isOpen() else { lab("! not sent: busy \(busy) opening \(opening) channel \(channel == nil ? "nil" : (channel!.isOpen() ? "open" : "not open")) keepOpen \(keepOpen)"); return false }
