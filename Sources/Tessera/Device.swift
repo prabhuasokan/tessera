@@ -23,6 +23,9 @@ final class MiniToo: NSObject, ObservableObject, IOBluetoothRFCOMMChannelDelegat
     private static let channelID: BluetoothRFCOMMChannelID = 1
     private static let chunkSize = 256
     private static let pace: TimeInterval = 0.006
+    /// While sound is streaming to the MiniToo it has less room for picture data, and an upload it can't
+    /// keep up with leaves it stuck on its LOADING screen, so pieces go out more gently then.
+    private static let gentlePace: TimeInterval = 0.025
 
     private var device: IOBluetoothDevice?
     private var channel: IOBluetoothRFCOMMChannel?
@@ -82,9 +85,7 @@ final class MiniToo: NSObject, ObservableObject, IOBluetoothRFCOMMChannelDelegat
     }
 
     private func flushBrightness() {
-        // While picture data is streaming the change waits (about a second at most); once the last
-        // piece is out it can go straight away instead of waiting for the MiniToo's confirmation.
-        guard brightnessDue, !opening, !busy || allSent else { return }
+        guard brightnessDue, !opening, !busy else { return }   // never mid-upload: the change goes out when the upload ends
         if let c = channel, c.isOpen() {
             brightnessDue = false
             let json = "{\"Command\":\"Channel/SetBrightness\",\"Brightness\":\(Int(brightness.rounded()))}"
@@ -189,7 +190,7 @@ final class MiniToo: NSObject, ObservableObject, IOBluetoothRFCOMMChannelDelegat
             acked = true
             inbox = Data()
             watchdog?.invalidate()
-            let t = Timer(timeInterval: Self.pace, repeats: true) { [weak self] _ in self?.sendNextChunk() }
+            let t = Timer(timeInterval: MusicRoute.miniTooIsPlaying() ? Self.gentlePace : Self.pace, repeats: true) { [weak self] _ in self?.sendNextChunk() }
             RunLoop.main.add(t, forMode: .common)
             streamTimer = t
         } else if allSent, inbox.range(of: Data([0xbd, 0x55, 0x13])) != nil {
@@ -219,8 +220,9 @@ final class MiniToo: NSObject, ObservableObject, IOBluetoothRFCOMMChannelDelegat
         if offset >= blob.count {
             streamTimer?.invalidate(); streamTimer = nil
             allSent = true
-            // the MiniToo normally confirms within a second; treat silence as done, since every chunk was accepted
-            let t = Timer(timeInterval: 2.5, repeats: false) { [weak self] _ in self?.finish(true, nil) }
+            // the MiniToo normally confirms within a second; after a longer silence treat it as done, since every
+            // chunk was accepted. Nothing new is sent while waiting, so the MiniToo is never interrupted mid-picture.
+            let t = Timer(timeInterval: 5, repeats: false) { [weak self] _ in self?.finish(true, nil) }
             RunLoop.main.add(t, forMode: .common)
             watchdog = t
         }

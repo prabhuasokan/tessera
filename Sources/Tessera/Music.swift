@@ -251,6 +251,12 @@ final class MusicRoute: ObservableObject {
         return nil
     }
 
+    /// True while any sound is being sent to the MiniToo's speaker, by Tessera or by anything else on the Mac.
+    static func miniTooIsPlaying() -> Bool {
+        guard let out = miniTooOutput() else { return false }
+        return uint32(out.id, kAudioDevicePropertyDeviceIsRunningSomewhere) == 1
+    }
+
     /// Every audio-producing process that belongs to Chrome (its sound comes from a helper process).
     static func sourceProcesses() -> [AudioObjectID] {
         objects(AudioObjectID(kAudioObjectSystemObject), kAudioHardwarePropertyProcessObjectList).filter { p in
