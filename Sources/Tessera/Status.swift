@@ -233,6 +233,35 @@ final class LiveStatus: ObservableObject {
     @Published var calm: Bool = UserDefaults.standard.object(forKey: "calmStatus") as? Bool ?? true {
         didSet { UserDefaults.standard.set(calm, forKey: "calmStatus"); shownKey = nil; candidate = nil }
     }
+    /// Instant: the Working / Waiting for you / Done animations live in the MiniToo's three custom faces and
+    /// Tessera only tells it which face to show. No picture is sent, so the MiniToo never shows LOADING.
+    /// The price: a stored face can't carry the session's name.
+    @Published var instant: Bool = UserDefaults.standard.object(forKey: "instantStatus") as? Bool ?? true {
+        didSet { UserDefaults.standard.set(instant, forKey: "instantStatus"); shownKey = nil; candidate = nil }
+    }
+    @Published private(set) var storingFaces = false
+    static let faces: [(page: Int, clock: Int, activity: Activity)] = [(0, 984, .working), (1, 986, .waiting), (2, 988, .done)]
+
+    /// Puts the three status animations into the MiniToo's custom faces (needed once, or again if they get replaced).
+    func storeFaces() {
+        guard let device, !storingFaces, !device.busy else { return }
+        storingFaces = true
+        func step(_ i: Int) {
+            guard i < Self.faces.count else { storingFaces = false; shownKey = nil; return }
+            let f = Self.faces[i]
+            let clean = "{\"Command\":\"Channel/CleanCustom\",\"CustomPageIndex\":\(f.page),\"ClockId\":\(f.clock),\"ParentClockId\":0,\"ParentItemId\":\"\",\"DeviceId\":0}"
+            _ = device.sendRaw([0x01] + Array(clean.utf8))
+            DispatchQueue.main.asyncAfter(deadline: .now() + 2.5) { [weak self] in
+                guard let self, let blob = StatusArt.blob(f.activity, title: "Claude") else { self?.storingFaces = false; return }
+                device.storeFace(page: f.page, clockId: f.clock, blob: blob) { ok in
+                    guard ok else { self.storingFaces = false; return }
+                    DispatchQueue.main.asyncAfter(deadline: .now() + 1.5) { step(i + 1) }
+                }
+            }
+        }
+        step(0)
+    }
+
     @Published private(set) var sessions: [SessionInfo] = []
     @Published private(set) var showing: String?      // id of the session on the display
 
@@ -378,6 +407,20 @@ final class LiveStatus: ObservableObject {
 
     private func drive() {
         guard enabled, let device, let s = target else { if showing != nil, sessions.isEmpty { showing = nil }; return }
+        if instant {
+            guard !storingFaces else { return }
+            let cat: Activity = s.activity == .waiting ? .waiting : s.activity == .done ? .done : .working
+            let key = "face|" + cat.rawValue
+            if key == shownKey { if showing != s.id { showing = s.id }; return }
+            let now = Date()
+            if candidate?.key != key { candidate = (key, now) }
+            guard now.timeIntervalSince(candidate!.since) >= (cat == .waiting ? 0.0 : 1.0), !device.busy, now >= retryAfter,
+                  device.link != .notPaired, let clock = Self.faces.first(where: { $0.activity == cat })?.clock else { return }
+            device.keepOpen = true
+            if device.sendRaw(MiniToo.faceSelectCommand(clockId: clock)) { shownKey = key; showing = s.id }
+            else { retryAfter = now.addingTimeInterval(3) }
+            return
+        }
         let shown: Activity = !calm || s.activity == .waiting || s.activity == .done ? s.activity : .working
         let key = s.title + "|" + shown.rawValue + (calm ? "|still" : "")
         guard key != shownKey else { return }
