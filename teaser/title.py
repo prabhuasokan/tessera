@@ -9,12 +9,6 @@ def font(size, weight):
     except Exception: pass
     return f
 im = Image.new("RGBA", (W, H), (0, 0, 0, 0))
-px = im.load()
-top, full = int(H * 0.60), int(H * 0.72)
-for y in range(top, H):
-    k = min(1.0, (y - top) / (full - top)); a = int(255 * 0.94 * k * k * (3 - 2 * k))
-    for x in range(W):
-        px[x, y] = (0, 0, 0, a)
 d = ImageDraw.Draw(im)
 big, small = font(92, 600), font(34, 500)
 word, track = "TESSERA", 38

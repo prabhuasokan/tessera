@@ -21,9 +21,10 @@ HOLD = 3                                   # film frames per animation frame (th
 
 # what the screen shows, and when (seconds). Each change comes with a flick of the joystick.
 SHOW = [(1.0, "logo"), (3.6, "thinking"), (5.6, "reading"), (7.6, "searching"), (9.6, "writing"),
-        (17.6, "working"), (19.6, "remembering"), (21.6, "waiting"), (23.6, "done"), (26.0, "reactor")]
+        (17.6, "working"), (19.6, "remembering"), (21.6, "waiting"), (23.6, "done"), (25.6, "reactor")]
 LOGO = os.path.join(HERE, "..", "logo", "flow-frames")          # the shape-shifting mark (60 frames at 80 ms)
-REACTOR = os.path.join(HERE, "..", "logo", "cube-frames")       # the official mark: the cube of lights (48 frames at 80 ms)
+ENDING = os.path.join(HERE, "ending")                            # the cube of lights, speeding up (from ending.py)
+HANDOFF, FALL = 27.3, 27.45                # when the sharp cube takes over from the screen, and when the device drops away
 WOOFER = (12.6, 17.3)                       # the subwoofer works hard while the camera is behind it
 BEAT = 0.5                                  # the subwoofer pulses twice a second
 
@@ -47,7 +48,7 @@ def screen_sequence():
         if state == "logo":
             src = os.path.join(LOGO, f"flow_{int((t - since) / 0.08) % 60:02d}.png")
         if state == "reactor":
-            src = os.path.join(REACTOR, f"cube_{int((t - since) / 0.08) % 48:02d}.png")
+            src = os.path.join(ENDING, f"lo_{f:04d}.png")
         shutil.copyfile(src, os.path.join(folder, f"scr_{f:04d}.png"))
     return os.path.join(folder, "scr_0001.png")
 
@@ -81,9 +82,10 @@ CAMERA = [(0.0, 26, 5.6, 1.50, 0.0, 0.05, 0.50),      # drifts in from the dark
           (17.9, 88, 4.15, 1.15, 0.0, 0.14, 0.50),
           (19.0, 22, 3.9, 1.22, 0.0, 0.04, 0.50),     # and back round to the front
           (23.6, -8, 3.4, 1.12, 0.0, 0.00, 0.52),
-          (25.8, 0, 3.25, 0.98, 0.0, 0.02, 0.58),
-          (28.4, 2, 1.95, 0.84, 0.0, 0.03, 0.60),    # pushes in on the screen
-          (30.0, 2, 1.88, 0.84, 0.0, 0.03, 0.60)]
+          (25.6, 0, 3.25, 0.98, 0.0, 0.02, 0.58),
+          (27.4, 1, 2.00, 0.80, 0.0, 0.04, 0.63),     # pushes in on the screen…
+          (28.6, 0, 1.36, 0.74, 0.0, 0.04, 0.66),     # …and keeps going once the device has fallen away
+          (30.0, 0, 1.04, 0.72, 0.0, 0.04, 0.665)]
 
 
 def ramp(t, a, b):
@@ -102,9 +104,11 @@ def animate(root):
     for f in range(1, LAST + 1):
         t = (f - 1) / FPS
         # the device drifts very slightly, as if weightless
-        calm = 1 - 0.8 * ramp(t, 25.0, 27.5)                 # it steadies for the final push-in
-        root.location = (0, 0, 0.028 * calm * math.sin(2 * math.pi * t / 5.0))
-        root.rotation_euler = (D(1.2) * calm * math.sin(2 * math.pi * t / 6.3), 0, D(2.2) * calm * math.sin(2 * math.pi * t / 7.7))
+        calm = 1 - ramp(t, 24.6, 26.6)                       # it comes to rest for the final push-in
+        drop = max(0.0, t - FALL)                            # then it falls out from behind the cube
+        root.location = (0.25 * drop ** 2, 0, 0.028 * calm * math.sin(2 * math.pi * t / 5.0) - 7.5 * drop ** 2)
+        root.rotation_euler = (D(1.2) * calm * math.sin(2 * math.pi * t / 6.3) + D(70) * drop ** 2, D(-25) * drop ** 2,
+                               D(2.2) * calm * math.sin(2 * math.pi * t / 7.7))
         root.keyframe_insert("location", frame=f); root.keyframe_insert("rotation_euler", frame=f)
         # camera
         a, r, h, tx, ty, tz = spline(CAMERA, t)
@@ -126,6 +130,37 @@ def animate(root):
             strength = 0
         rad.location.y = rest_y + strength * math.exp(-beat * 5.5) * math.cos(beat * 2 * math.pi * 5)
         rad.keyframe_insert("location", frame=f)
+
+
+def cube_card():
+    """A sharp copy of the cube, exactly where the MiniToo's screen is. It appears at the hand-off and stays put
+    when the device falls, so the cube is left hanging alone in the dark."""
+    from mathutils import Matrix
+    scr = bpy.data.objects["Screen"]
+    bpy.context.view_layer.update()
+    me = scr.data.copy()
+    card = link(bpy.data.objects.new("CubeCard", me))
+    card.matrix_world = scr.matrix_world @ Matrix.Translation((0, -0.004, 0))
+    m = bpy.data.materials.new("CubeCardLit")
+    if not m.node_tree or "Principled BSDF" not in m.node_tree.nodes:
+        m.use_nodes = True
+    b = m.node_tree.nodes["Principled BSDF"]
+    b.inputs["Base Color"].default_value = (0, 0, 0, 1); b.inputs["Roughness"].default_value = 1.0
+    try:
+        b.inputs["Specular IOR Level"].default_value = 0.0
+    except Exception:
+        pass
+    tex = m.node_tree.nodes.new("ShaderNodeTexImage")
+    first = int(HANDOFF * FPS) + 1
+    tex.image = bpy.data.images.load(os.path.join(ENDING, f"hi_{first:04d}.png"))
+    tex.image.source = "SEQUENCE"
+    tex.image_user.frame_start = first; tex.image_user.frame_offset = first - 1
+    tex.image_user.frame_duration = LAST - first + 1; tex.image_user.use_auto_refresh = True
+    m.node_tree.links.new(tex.outputs["Color"], b.inputs["Emission Color"])
+    b.inputs["Emission Strength"].default_value = 2.2
+    me.materials.clear(); me.materials.append(m)
+    card.hide_render = True; card.keyframe_insert("hide_render", frame=first - 1)
+    card.hide_render = False; card.keyframe_insert("hide_render", frame=first)
 
 
 def shine():
@@ -205,7 +240,7 @@ if __name__ == "__main__":
     img.image.source = "SEQUENCE"
     img.image_user.frame_start = 1; img.image_user.frame_offset = 0; img.image_user.frame_duration = LAST
     img.image_user.use_auto_refresh = True
-    shine(); void(); setup(engine); animate(root)
+    cube_card(); shine(); void(); setup(engine); animate(root)
     sc = bpy.context.scene
     sc.frame_start, sc.frame_end, sc.frame_step = first, last, step
     bpy.ops.wm.save_as_mainfile(filepath=os.path.join(HERE, "teaser.blend"))

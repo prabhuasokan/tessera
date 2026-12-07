@@ -8,6 +8,6 @@ ffmpeg -y -loglevel error -framerate 24 -i out/f_%04d.png -loop 1 -framerate 24 
 [c]curves=all='0/0 0.35/0 1/0.8',gblur=sigma=46[g2];
 [a][g1]blend=all_mode=screen:all_opacity=0.55[x];
 [x][g2]blend=all_mode=screen:all_opacity=0.35,eq=contrast=1.10:saturation=1.18:gamma=0.96[v];
-[1]format=rgba,fade=t=in:st=27.3:d=1.1:alpha=1[t];
+[1]format=rgba,fade=t=in:st=28.2:d=0.9:alpha=1[t];
 [v][t]overlay=shortest=1,fade=t=in:st=0:d=0.9,fade=t=out:st=29.5:d=0.5,format=yuv420p" \
   -c:v libx264 -crf 15 -preset slow -movflags +faststart tessera-teaser.mp4

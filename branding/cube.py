@@ -3,7 +3,7 @@
     uv run --with numpy --with pillow python cube.py
 
 Red, green and warm amber tiles alternate with squares of black glass; the colours step from tile to tile.
-One loop is a quarter turn, and the cube looks the same after a quarter turn, so it spins for ever without a seam.
+It tumbles in every direction at once and comes back exactly to where it started, so the loop has no seam.
 
 Writes cube-frames/, tessera-cube-4x.gif, tessera-cube.png (still + wordmark), tessera-cube-mark.png,
 and "Tessera cube.minitoo" for Tessera's library.
@@ -14,7 +14,7 @@ from PIL import Image, ImageDraw, ImageFilter, ImageFont
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 TAU = 2 * math.pi
-N, MS = 48, 80
+N, MS = 60, 70
 FLOOR = np.array([(1.0, 0.09, 0.05), (0.06, 0.95, 0.30), (1.0, 0.80, 0.44)])     # dance-floor red, green, warm amber
 T = 5                                                                              # tiles along each edge
 ELEVATION = math.radians(27)
@@ -25,35 +25,44 @@ def smooth(e0, e1, x):
     return t * t * (3 - 2 * t)
 
 
-def frame(w, h, t, scale=1.0, cy=0.0):
-    phi = math.radians(45) + (TAU / 4) * t                       # a quarter turn per loop
-    cp, sp, ce, se = math.cos(phi), math.sin(phi), math.cos(ELEVATION), math.sin(ELEVATION)
+TURNS = (2, 1, 1)             # whole turns per loop about the vertical, the side-to-side and the front-to-back axes
 
-    def view(p):                                                 # spin about the vertical, then tip toward the camera
-        x, y, z = p[..., 0], p[..., 1], p[..., 2]
-        x, z = x * cp + z * sp, -x * sp + z * cp
-        y, z = y * ce - z * se, y * se + z * ce
-        return np.stack([x, y, z], -1)
+
+def rot(axis, ang):
+    c, s = math.cos(ang), math.sin(ang)
+    m = np.eye(3); a, b = [(1, 2), (2, 0), (0, 1)][axis]
+    m[a, a] = c; m[b, b] = c; m[a, b] = -s; m[b, a] = s
+    return m
+
+
+def frame(w, h, t, scale=1.0, cy=0.0):
+    # It tumbles: turning about all three axes at once, each a whole number of turns, so the loop closes exactly.
+    tumble = rot(1, TAU * TURNS[0] * t) @ rot(0, TAU * TURNS[1] * t) @ rot(2, TAU * TURNS[2] * t)
+    pose = rot(0, ELEVATION) @ rot(1, math.radians(45)) @ tumble           # starts corner-on, tipped toward the camera
+    light = np.array([0.30, 0.62, 0.72])
+
+    def view(p):
+        return p @ pose.T
 
     def flat(p):
         k = 8.5 / (8.5 - p[..., 2:3])
-        s = min(w, h) * 0.262 * scale
-        return np.concatenate([w / 2 + p[..., 0:1] * k * s, h / 2 + h * cy / 2 + h * 0.02 - p[..., 1:2] * k * s], -1)
+        s = min(w, h) * 0.235 * scale
+        return np.concatenate([w / 2 + p[..., 0:1] * k * s, h / 2 + h * cy / 2 - p[..., 1:2] * k * s], -1)
 
-    faces = []                                                   # (normal, u, v, is_top)
-    for k in range(4):
-        a = k * TAU / 4
-        faces.append((np.array([math.sin(a), 0, math.cos(a)]), np.array([math.cos(a), 0, -math.sin(a)]), np.array([0, 1.0, 0]), False))
-    faces.append((np.array([0, 1.0, 0]), np.array([1.0, 0, 0]), np.array([0, 0, -1.0]), True))
+    E = np.eye(3)
+    faces = []                                                   # (normal, u, v, number)
+    for axis in range(3):
+        for sign in (1.0, -1.0):
+            faces.append((E[axis] * sign, E[(axis + 1) % 3], E[(axis + 2) % 3] * sign, len(faces)))
 
-    step = t * 6; k0 = int(math.floor(step)); f = smooth(0.66, 1.0, step - k0)
+    step = t * 9; k0 = int(math.floor(step)); f = smooth(0.66, 1.0, step - k0)
     img = Image.new("RGB", (w, h), (0, 0, 0)); d = ImageDraw.Draw(img)
     lw = max(1, round(min(w, h) / 300))
-    for n, u, v, top in faces:
-        facing = view(n)[2]
+    for n, u, v, face in faces:
+        vn = view(n); facing = vn[2]
         if facing <= 0.02:
             continue
-        shade = 1.0 if top else 0.50 + 0.50 * facing
+        shade = 0.48 + 0.52 * max(0.0, float(vn @ light)) ** 0.8
 
         def quad(a0, a1, b0, b1):
             pts = np.array([n + u * a + v * b for a, b in ((a0, b0), (a1, b0), (a1, b1), (a0, b1))])
@@ -67,9 +76,9 @@ def frame(w, h, t, scale=1.0, cy=0.0):
                     g = int(18 * shade)
                     d.polygon(quad(a0, a1, b0, b1), fill=(g, g, g + 3))                 # a black square, just catching light
                     continue
-                idx = (max(abs(a - T // 2), abs(b - T // 2)) if top else a + 2 * b) + k0
+                idx = a + 2 * b + face + k0
                 col = FLOOR[idx % 3] * (1 - f) + FLOOR[(idx + 1) % 3] * f
-                pulse = 0.86 + 0.14 * math.sin(TAU * (2 * t) + a * 1.1 + b * 1.9 + (2.0 if top else 0))
+                pulse = 0.86 + 0.14 * math.sin(TAU * (2 * t) + a * 1.1 + b * 1.9 + face)
                 c = col * shade * pulse
                 d.polygon(quad(a0, a1, b0, b1), fill=tuple(int(255 * min(1, x)) for x in c))
                 m = 0.24                                                                # a hotter heart in each light
@@ -118,11 +127,12 @@ def main():
     for ch, wd in zip(word, widths):
         d.text((x, S * 0.795), ch, font=font, fill=(250, 244, 236)); x += wd + track
     hero.resize((1024, 1024), Image.LANCZOS).save(os.path.join(HERE, "tessera-cube.png"))
-    sheet = Image.new("RGB", (640 * 4, 512))
-    for n, f in enumerate((0, 12, 24, 36)):
+    sheet = Image.new("RGB", (640 * 8, 512))
+    for n, f in enumerate((0, 9, 19, 28, 37, 46, 52, 57)):
         sheet.paste(big[f], (n * 640, 0))
-    sheet.resize((1280, 256), Image.LANCZOS).save(os.path.join(HERE, "cube-sheet.png"))
+    sheet.resize((1600, 160), Image.LANCZOS).save(os.path.join(HERE, "cube-sheet.png"))
     print("blob", len(blob) // 1024, "KB")
 
 
-main()
+if __name__ == "__main__":
+    main()
