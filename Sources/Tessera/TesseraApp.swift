@@ -25,6 +25,20 @@ enum Main {
             CGImageDestinationAddImage(dest, img, nil)
             exit(CGImageDestinationFinalize(dest) ? 0 : 1)
         }
+        // Tessera --status-frames <folder> [title]   writes every status animation frame as <state>_<n>.png
+        if a.count >= 3, a[1] == "--status-frames" {
+            let title = a.count > 3 ? a[3] : "Tessera"
+            try? FileManager.default.createDirectory(atPath: a[2], withIntermediateDirectories: true)
+            for act in Activity.allCases {
+                for (i, f) in StatusArt.frames(act, title: title).enumerated() {
+                    let url = URL(fileURLWithPath: a[2]).appendingPathComponent(String(format: "%@_%02d.png", act.rawValue, i))
+                    guard let dest = CGImageDestinationCreateWithURL(url as CFURL, UTType.png.identifier as CFString, 1, nil) else { exit(1) }
+                    CGImageDestinationAddImage(dest, f, nil)
+                    CGImageDestinationFinalize(dest)
+                }
+            }
+            exit(0)
+        }
         // Tessera --status-sheet <out.png> [title]   draws every status animation's frames into one picture
         if a.count >= 3, a[1] == "--status-sheet" {
             let title = a.count > 3 ? a[3] : "Divoom device setup"
