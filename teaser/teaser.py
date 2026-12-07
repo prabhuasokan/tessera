@@ -23,7 +23,7 @@ HOLD = 3                                   # film frames per animation frame (th
 SHOW = [(1.0, "logo"), (3.6, "thinking"), (5.6, "reading"), (7.6, "searching"), (9.6, "writing"),
         (17.6, "working"), (19.6, "remembering"), (21.6, "waiting"), (23.6, "done"), (26.0, "reactor")]
 LOGO = os.path.join(HERE, "..", "logo", "flow-frames")          # the shape-shifting mark (60 frames at 80 ms)
-REACTOR = os.path.join(HERE, "..", "logo", "floor-frames")      # the official mark, dance-floor colours (24 frames at 70 ms)
+REACTOR = os.path.join(HERE, "..", "logo", "cube-frames")       # the official mark: the cube of lights (48 frames at 80 ms)
 WOOFER = (12.6, 17.3)                       # the subwoofer works hard while the camera is behind it
 BEAT = 0.5                                  # the subwoofer pulses twice a second
 
@@ -47,7 +47,7 @@ def screen_sequence():
         if state == "logo":
             src = os.path.join(LOGO, f"flow_{int((t - since) / 0.08) % 60:02d}.png")
         if state == "reactor":
-            src = os.path.join(REACTOR, f"floor_{int((t - since) / 0.07) % 24:02d}.png")
+            src = os.path.join(REACTOR, f"cube_{int((t - since) / 0.08) % 48:02d}.png")
         shutil.copyfile(src, os.path.join(folder, f"scr_{f:04d}.png"))
     return os.path.join(folder, "scr_0001.png")
 

@@ -52,6 +52,8 @@ def mark(w, h, t, scale=1.0, cy=0.0, style="iris"):
     lx, ly = (gx - i) * pitch, (gy - j) * pitch
     k = np.maximum(np.abs(i), np.abs(j))
     keep = (k <= 2) & ~((np.abs(i) == 2) & (np.abs(j) == 2))
+    if style == "floor":
+        keep = k <= 2                                    # the whole 5 x 5 square of tiles, no rounding off
     qx, qy = np.abs(lx) - (half - rad), np.abs(ly) - (half - rad)
     sd = np.hypot(np.maximum(qx, 0), np.maximum(qy, 0)) + np.minimum(np.maximum(qx, qy), 0) - rad
     inside = smooth(px, -px, sd) * keep
@@ -69,19 +71,23 @@ def mark(w, h, t, scale=1.0, cy=0.0, style="iris"):
     edge = smooth(-0.020, -0.004, sd) * 0.9
     hue = tth / TAU + 0.55 * tr - t + 0.20 * (lx + ly) / half
     if style == "floor":
-        # a lit dance floor: each tile is red, green or amber, and the colours step round like the floor changing
+        # a lit dance floor: every other tile is black; the lit ones are red, green or amber, and the colours
+        # step from tile to tile the way the floor changes
         step = t * 6; k0 = int(math.floor(step)); f = float(smooth(0.72, 1.0, step - k0))
-        ia = np.mod(i - j + k0, 3).astype(int); ib = np.mod(i - j + k0 + 1, 3).astype(int)
+        base = (np.floor((i - j) / 2) + 2 * np.floor((i + j) / 2))
+        ia = np.mod(base + k0, 3).astype(int); ib = np.mod(base + k0 + 1, 3).astype(int)
         col = FLOOR[ia] * (1 - f) + FLOOR[ib] * f
-        white = np.clip(1.0 - 1.0 * k, 0, 1)[..., None]      # only the core burns white
-        col = col * (1 - 0.80 * white) + 0.80 * white * np.array([1.0, 0.95, 0.85])
-        level = np.where(k == 2, 0.50 + 0.80 * chase + 0.40 * chase2, level)
+        lit = np.mod(i + j, 2) == 0
+        level = np.where(lit, 1.0 + 0.16 * np.sin(TAU * (2 * t) + 1.7 * tth + 2.0 * tr), 0.035)
+        col = np.where(lit[..., None], col, np.array([0.55, 0.55, 0.60]))        # unlit tiles: black glass, just visible
     else:
         col = palette(hue)
         white = np.clip(1.15 - 0.55 * k, 0, 1)[..., None]      # hotter towards the centre
         col = col * (1 - 0.72 * white) + 0.72 * white
     img += col * (inside * level * (sheen + edge))[..., None]
 
+    if style == "floor":
+        return img                                       # no ring: the tiles alone are the mark
     # --- the housing: four arcs turning one way, a ring of fine ticks turning the other
     a1 = np.mod(np.degrees(th) + 90 * t + 10, 90)
     arc = smooth(0.030, 0.030 - 2 * px, np.abs(r - 0.815)) * smooth(0, 2, a1) * smooth(68, 66, a1)
@@ -152,7 +158,7 @@ def main():
     os.makedirs(os.path.join(HERE, "floor-frames"), exist_ok=True)
     small = []
     for f in range(N):
-        im = finish(mark(160 * SS, 128 * SS, f / N, scale=0.97, style="floor")).resize((160, 128), Image.LANCZOS)
+        im = finish(mark(160 * SS, 128 * SS, f / N, scale=1.22, style="floor")).resize((160, 128), Image.LANCZOS)
         im.save(os.path.join(HERE, "floor-frames", f"floor_{f:02d}.png")); small.append(im)
     big_gif = [s.resize((640, 512), Image.NEAREST) for s in small]
     big_gif[0].save(os.path.join(HERE, "tessera-floor-4x.gif"), save_all=True, append_images=big_gif[1:], duration=MS, loop=0)
@@ -161,8 +167,8 @@ def main():
         b = io.BytesIO(); im.save(b, "JPEG", quality=88, subsampling=0)
         blob += b"\x01" + struct.pack(">I", b.tell()) + b.getvalue()
     open(os.path.join(HERE, "Tessera floor.minitoo"), "wb").write(blob)
-    finish(mark(S, S, 0.0, scale=0.86, style="floor")).resize((1024, 1024), Image.LANCZOS).save(os.path.join(HERE, "tessera-floor-mark.png"))
-    hero = finish(mark(S, S, 0.0, scale=0.62, cy=-0.20, style="floor")).convert("RGB")
+    finish(mark(S, S, 0.0, scale=1.12, style="floor")).resize((1024, 1024), Image.LANCZOS).save(os.path.join(HERE, "tessera-floor-mark.png"))
+    hero = finish(mark(S, S, 0.0, scale=0.80, cy=-0.20, style="floor")).convert("RGB")
     d = ImageDraw.Draw(hero)
     x = (S - (sum(widths) + track * (len(word) - 1))) / 2
     for ch, wd in zip(word, widths):

@@ -1,7 +1,7 @@
 """Builds the app icon from a square still of the mark: uv run --with pillow python icon.py [still.png]  ->  icon_1024.png"""
 import sys
 from PIL import Image, ImageDraw
-still = Image.open(sys.argv[1] if len(sys.argv) > 1 else "tessera-floor-mark.png").convert("RGB")
+still = Image.open(sys.argv[1] if len(sys.argv) > 1 else "tessera-cube-mark.png").convert("RGB")
 S, box, r = 1024, 824, 186                       # macOS icon: a rounded square inset in the canvas
 tile = Image.new("RGB", (box, box), (4, 5, 10))
 art = still.resize((760, 760), Image.LANCZOS)

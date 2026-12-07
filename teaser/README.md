@@ -9,4 +9,4 @@ uv run --with pillow python title.py
 ./encode.sh
 ```
 
-`teaser.py` expects the logo frames from `branding/flow.py` and `branding/logo.py` in `../logo/flow-frames` and `../logo/floor-frames` (adjust `LOGO` if you keep them elsewhere).
+`teaser.py` expects the logo frames from `branding/flow.py` and `branding/cube.py` in `../logo/flow-frames` and `../logo/cube-frames` (adjust `LOGO` if you keep them elsewhere).
