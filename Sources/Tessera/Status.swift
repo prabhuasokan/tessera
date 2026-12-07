@@ -291,6 +291,7 @@ final class LiveStatus: ObservableObject {
         didSet { UserDefaults.standard.set(manual, forKey: "manualFlip"); candidate = nil }
     }
     private var firstSeen: [String: Date] = [:]
+    private var beforeCompact: [String: Activity] = [:]
     private var focusID: String?
     private var wasWaiting = Set<String>()
     /// Sessions in the order they first appeared, so flipping through them is predictable.
@@ -504,7 +505,11 @@ final class LiveStatus: ObservableObject {
             let event = e["hook_event_name"] as? String ?? ""
             if event == "SessionEnd" { list.removeAll { $0.id == sid }; continue }
             device?.lab("event \(event) \(e["tool_name"] as? String ?? "") [\(Self.title(for: e).prefix(24))] -> \(Activity.from(event: e)?.rawValue ?? "-")")
-            guard let activity = Activity.from(event: e) else { continue }
+            guard var activity = Activity.from(event: e) else { continue }
+            // Tidying up a long conversation ("compacting") can happen while a session is idle. Afterwards the
+            // session goes back to what it was doing before, which for an idle session means Done, not Working.
+            if event == "PreCompact" { beforeCompact[sid] = list.first(where: { $0.id == sid })?.activity ?? .done }
+            if event == "PostCompact" { activity = beforeCompact.removeValue(forKey: sid) ?? .done }
             if let i = list.firstIndex(where: { $0.id == sid }) {
                 // A finished session only comes back to life on a new prompt or a new tool call; a
                 // straggling "tool finished" report that lands after the turn ended must not revive it.
