@@ -37,7 +37,8 @@ enum Activity: String, CaseIterable, Identifiable {
     /// Maps one Claude Code hook event to an activity. `nil` means "no change".
     static func from(event e: [String: Any]) -> Activity? {
         switch e["hook_event_name"] as? String ?? "" {
-        case "UserPromptSubmit", "PostToolUse", "PostToolUseFailure", "SubagentStop", "PostCompact": return .thinking
+        case "UserPromptSubmit", "PostToolUse", "PostToolUseFailure", "PostCompact": return .thinking
+        case "SubagentStop": return nil      // also fires right after a turn ends, so it says nothing about the session
         case "PreCompact": return .remembering
         case "PermissionRequest": return .waiting
         case "Stop": return .done
@@ -374,6 +375,9 @@ final class LiveStatus: ObservableObject {
             device?.lab("event \(event) \(e["tool_name"] as? String ?? "") [\(Self.title(for: e).prefix(24))] -> \(Activity.from(event: e)?.rawValue ?? "-")")
             guard let activity = Activity.from(event: e) else { continue }
             if let i = list.firstIndex(where: { $0.id == sid }) {
+                // A finished session only comes back to life on a new prompt or a new tool call; a
+                // straggling "tool finished" report that lands after the turn ended must not revive it.
+                if list[i].activity == .done, event != "UserPromptSubmit", event != "PreToolUse", event != "PermissionRequest" { continue }
                 list[i].activity = activity; list[i].updated = when
                 if event == "UserPromptSubmit" || event == "Stop" { list[i].title = Self.title(for: e) }
             } else {
