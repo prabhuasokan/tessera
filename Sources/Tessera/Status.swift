@@ -249,7 +249,7 @@ final class LiveStatus: ObservableObject {
     private var slotUsed: [Date] = [.distantPast, .distantPast, .distantPast]
     private var shownSince = Date.distantPast
     private var slotReadyAt: [Date] = [.distantPast, .distantPast, .distantPast]
-    static let settleAfterStore: TimeInterval = 2
+    static let settleAfterStore: TimeInterval = 3
     /// How long each session stays on screen when several are taking turns.
     static let dwell: TimeInterval = 5
     private var shownSlot: Int? = UserDefaults.standard.object(forKey: "faceShown") as? Int
@@ -470,6 +470,9 @@ final class LiveStatus: ObservableObject {
                     if ok {
                         self.slotKeys[victim] = key; self.slotUsed[victim] = Date()
                         self.slotReadyAt[victim] = Date().addingTimeInterval(Self.settleAfterStore)
+                        // …and nothing at all is sent meanwhile: not another picture, not a switch to a different
+                        // face. The MiniToo is still saving, and disturbing it then is when LOADING slips out.
+                        self.retryAfter = Date().addingTimeInterval(Self.settleAfterStore)
                         UserDefaults.standard.set(self.slotKeys, forKey: "faceKeys")
                     } else { self.retryAfter = Date().addingTimeInterval(6) }
                 }
