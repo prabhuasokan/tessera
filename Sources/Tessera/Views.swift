@@ -162,7 +162,13 @@ struct ContentView: View {
             .padding(18)
         }
         .foregroundStyle(.white)
-        .onAppear { device.refresh(); live.start(device: device); music.start() }
+        .onAppear {
+            device.refresh(); live.start(device: device); music.start()
+            let stick = Joystick()
+            stick.address = { [weak device] in device?.address }
+            stick.onFlick = { [weak live] step in live?.flip(step) }
+            stick.start()
+        }
         .onReceive(tick) { _ in device.refresh() }
     }
 

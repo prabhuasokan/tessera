@@ -45,6 +45,7 @@ final class MiniToo: NSObject, ObservableObject, IOBluetoothRFCOMMChannelDelegat
 
     var busy: Bool { progress != nil }
 
+    private(set) var address: String?
     private(set) static weak var shared: MiniToo?
     override init() { super.init(); MiniToo.shared = self }
 
@@ -57,6 +58,7 @@ final class MiniToo: NSObject, ObservableObject, IOBluetoothRFCOMMChannelDelegat
         }
         shared?.keepOpen = false
         shared?.release()
+        Joystick.shared?.stop()
     }
 
     /// Live status pushes many times a minute, so it keeps the channel open instead of reconnecting each time.
@@ -78,6 +80,7 @@ final class MiniToo: NSObject, ObservableObject, IOBluetoothRFCOMMChannelDelegat
             ?? paired.first { ($0.name ?? "").localizedCaseInsensitiveContains("divoom") }
         if let d = match {
             device = d
+            address = d.addressString
             deviceName = (d.name ?? "MiniToo").replacingOccurrences(of: "-Audio", with: "")
             link = d.isConnected() ? .ready : .disconnected
         } else {

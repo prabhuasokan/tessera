@@ -248,6 +248,26 @@ final class LiveStatus: ObservableObject {
         ? UserDefaults.standard.stringArray(forKey: "faceKeys")! : ["", "", ""]
     private var slotUsed: [Date] = [.distantPast, .distantPast, .distantPast]
     private var shownSince = Date.distantPast
+    /// Joystick mode: you choose the session on screen (joystick left/right, or the Display menu) instead of
+    /// the display taking turns by itself.
+    @Published var manual: Bool = UserDefaults.standard.object(forKey: "manualFlip") as? Bool ?? true {
+        didSet { UserDefaults.standard.set(manual, forKey: "manualFlip"); candidate = nil }
+    }
+    private var firstSeen: [String: Date] = [:]
+    private var focusID: String?
+    private var wasWaiting = Set<String>()
+    /// Sessions in the order they first appeared, so flipping through them is predictable.
+    private var stable: [SessionInfo] { sessions.sorted { (firstSeen[$0.id] ?? .distantPast) < (firstSeen[$1.id] ?? .distantPast) } }
+
+    /// Moves the display to the next (+1) or previous (-1) session.
+    func flip(_ step: Int) {
+        let list = stable
+        guard manual, !list.isEmpty else { return }
+        let i = list.firstIndex { $0.id == focusID } ?? 0
+        let n = list[((i + step) % list.count + list.count) % list.count]
+        focusID = n.id
+        device?.lab("flip \(step > 0 ? "next" : "previous") -> \(n.title)")
+    }
     private var slotReadyAt: [Date] = [.distantPast, .distantPast, .distantPast]
     static let settleAfterStore: TimeInterval = 3
     /// How long each session stays on screen when several are taking turns.
@@ -387,6 +407,7 @@ final class LiveStatus: ObservableObject {
                 if event == "UserPromptSubmit" || event == "Stop" { list[i].title = Self.title(for: e) }
             } else {
                 list.append(SessionInfo(id: sid, title: Self.title(for: e), activity: activity, updated: when))
+                if firstSeen[sid] == nil { firstSeen[sid] = when }
             }
         }
         sessions = list.sorted { $0.updated > $1.updated }
@@ -419,11 +440,28 @@ final class LiveStatus: ObservableObject {
             // With several sessions the display takes turns, a few seconds each; one that needs you takes over.
             guard !storingFaces else { return }
             let now = Date()
-            var pool = sessions.filter { $0.activity == .waiting }
-            if pool.isEmpty { pool = sessions }
-            let want: [(key: String, s: SessionInfo)] = pool.prefix(3).map {
-                let cat: Activity = $0.activity == .waiting ? .waiting : $0.activity == .done ? .done : .working
-                return ($0.title + "|" + cat.rawValue, $0)
+            func entry(_ x: SessionInfo) -> (key: String, s: SessionInfo) {
+                let cat: Activity = x.activity == .waiting ? .waiting : x.activity == .done ? .done : .working
+                return (x.title + "|" + cat.rawValue, x)
+            }
+            let want: [(key: String, s: SessionInfo)]
+            if manual {
+                // Joystick mode: the screen stays on the session you chose. Its neighbours' pictures are kept
+                // ready in the other two faces, so a flick left or right is an instant switch.
+                let list = stable
+                let waitingNow = Set(list.filter { $0.activity == .waiting }.map { $0.id })
+                if let w = list.first(where: { waitingNow.contains($0.id) && !wasWaiting.contains($0.id) }) { focusID = w.id }   // needs you: jump to it once
+                wasWaiting = waitingNow
+                if focusID == nil || !list.contains(where: { $0.id == focusID }) { focusID = sessions.first?.id }
+                let i = list.firstIndex { $0.id == focusID } ?? 0
+                var picks = list.isEmpty ? [] : [list[i]]
+                if list.count > 1 { picks.append(list[(i + 1) % list.count]) }
+                if list.count > 2 { picks.append(list[(i - 1 + list.count) % list.count]) }
+                want = picks.map(entry)
+            } else {
+                var pool = sessions.filter { $0.activity == .waiting }
+                if pool.isEmpty { pool = sessions }
+                want = pool.prefix(3).map(entry)
             }
             guard !want.isEmpty, !device.busy, now >= retryAfter, device.link != .notPaired else { return }
             device.keepOpen = true
@@ -434,7 +472,8 @@ final class LiveStatus: ObservableObject {
             // 1. what should be on screen right now
             let current = ready.firstIndex { $0.key == shownKey }
             var next: (key: String, s: SessionInfo)? = nil
-            if current == nil { next = ready.first }
+            if manual { if let f = ready.first(where: { $0.s.id == focusID }), f.key != shownKey { next = f } }
+            else if current == nil { next = ready.first }
             else if ready.count > 1, now.timeIntervalSince(shownSince) >= Self.dwell { next = ready[(current! + 1) % ready.count] }
             if let n = next, let slot = slotKeys.firstIndex(of: n.key) {
                 device.lab("show face \(slot + 1): \(n.key)")
