@@ -1,0 +1,367 @@
+import AppKit
+import Foundation
+
+/// What a Claude session is doing right now, as shown on the MiniToo.
+enum Activity: String, CaseIterable, Identifiable {
+    case thinking, reading, searching, writing, working, remembering, delegating, waiting, done
+    var id: String { rawValue }
+
+    var label: String {
+        switch self {
+        case .thinking: return "Thinking"
+        case .reading: return "Reading"
+        case .searching: return "Searching"
+        case .writing: return "Writing"
+        case .working: return "Working"
+        case .remembering: return "Remembering"
+        case .delegating: return "Delegating"
+        case .waiting: return "Waiting for you"
+        case .done: return "Done"
+        }
+    }
+
+    var tint: (r: Double, g: Double, b: Double) {
+        switch self {
+        case .thinking: return (235, 120, 30)
+        case .reading: return (70, 130, 255)
+        case .searching: return (40, 210, 200)
+        case .writing: return (255, 90, 150)
+        case .working: return (255, 190, 60)
+        case .remembering: return (180, 110, 255)
+        case .delegating: return (190, 230, 70)
+        case .waiting: return (236, 236, 244)
+        case .done: return (80, 230, 120)
+        }
+    }
+
+    /// Maps one Claude Code hook event to an activity. `nil` means "no change".
+    static func from(event e: [String: Any]) -> Activity? {
+        switch e["hook_event_name"] as? String ?? "" {
+        case "UserPromptSubmit", "PostToolUse", "PostToolUseFailure", "SubagentStop", "PostCompact": return .thinking
+        case "PreCompact": return .remembering
+        case "PermissionRequest": return .waiting
+        case "Stop": return .done
+        case "Notification":
+            let m = (e["message"] as? String ?? "").lowercased()
+            return (m.contains("permission") || m.contains("waiting") || m.contains("input")) ? .waiting : nil
+        case "PreToolUse":
+            return forTool(e["tool_name"] as? String ?? "", input: e["tool_input"] as? [String: Any] ?? [:])
+        default: return nil
+        }
+    }
+
+    private static func forTool(_ name: String, input: [String: Any]) -> Activity? {
+        let path = ((input["file_path"] as? String) ?? (input["path"] as? String) ?? "").lowercased()
+        let memory = path.contains("/memory/") || path.hasSuffix("claude.md") || path.hasSuffix("memory.md")
+        switch name {
+        case "Read", "Grep", "Glob", "LS", "NotebookRead": return memory ? .remembering : .reading
+        case "Edit", "Write", "MultiEdit", "NotebookEdit": return memory ? .remembering : .writing
+        case "Bash", "BashOutput", "KillShell", "Monitor": return .working
+        case "WebSearch", "WebFetch", "ToolSearch": return .searching
+        case "Agent", "Task", "Workflow", "SendMessage": return .delegating
+        case "AskUserQuestion", "ExitPlanMode": return .waiting
+        case "TodoWrite", "Skill": return nil
+        default: break
+        }
+        let n = name.lowercased()
+        if n.contains("update_plan") || n.contains("wrap_up") || n.contains("mark_chapter") { return nil }
+        if n.contains("memory") { return .remembering }
+        if n.contains("search") || n.contains("fetch") || n.contains("navigate") { return .searching }
+        if n.contains("read") || n.contains("get_") || n.contains("list") || n.contains("query") { return .reading }
+        return .working
+    }
+}
+
+/// Draws the dot-matrix status animations: a 9×9 grid of round dots, the state's name, and the session's name.
+enum StatusArt {
+    static let frameCount = 10
+    static let frameMS = 130
+
+    /// Brightness of one dot: 0 = idle, 1 = lit in the state's colour, up to 2 = white-hot.
+    static func level(_ a: Activity, x: Int, y: Int, phase ph: Double) -> Double {
+        let dx = Double(x - 4), dy = Double(y - 4)
+        let dist = (dx * dx + dy * dy).squareRoot()
+        let tau = 2 * Double.pi
+        switch a {
+        case .thinking:                                   // a ring with four bright points circling it
+            let radius = 2.9 + 0.35 * (0.5 + 0.5 * sin(ph * tau))
+            let onRing = max(0, 1 - abs(dist - radius) / 0.75)
+            var behind = (atan2(dy, dx) - ph * .pi / 2).truncatingRemainder(dividingBy: .pi / 2)
+            if behind < 0 { behind += .pi / 2 }
+            let head = pow(max(0, 1 - behind / 0.28), 2), trail = max(0, 1 - behind / 1.25)
+            return onRing * (0.35 + 0.65 * trail + head)
+        case .reading:                                    // three lines of text, a cursor moving along them
+            let rows = [2, 4, 6], lengths = [7, 7, 5]
+            guard let r = rows.firstIndex(of: y), x >= 1, x < 1 + lengths[r] else { return 0 }
+            let cell = Double(r * 7 + (x - 1)), cursor = ph * 21
+            if abs(cell - cursor) < 0.6 { return 2 }
+            return cell < cursor ? 0.95 : 0.3
+        case .searching:                                  // a radar sweep
+            guard dist <= 3.8 else { return 0 }
+            if dist < 0.5 { return 1.3 }
+            var behind = (ph * tau - atan2(dy, dx)).truncatingRemainder(dividingBy: tau)
+            if behind < 0 { behind += tau }
+            let sweep = max(0, 1 - behind / 1.7) * 1.7
+            let rim = abs(dist - 3.5) < 0.6 ? 0.4 : 0.0
+            return max(rim, sweep)
+        case .writing:                                    // lines being written, one dot at a time
+            let rows = [1, 3, 5, 7], lengths = [7, 5, 7, 4]
+            guard let r = rows.firstIndex(of: y), x >= 1, x < 1 + lengths[r] else { return 0 }
+            let cell = Double(lengths[..<r].reduce(0, +) + (x - 1)), pen = ph * 27
+            if abs(cell - pen) < 0.6 { return 2 }
+            return cell < pen ? 1 : 0
+        case .working:                                    // bouncing bars
+            let s = sin(tau * (ph + Double(x) / 9)) * 2.6 + sin(tau * (2 * ph + Double(x) / 4.5))
+            let height = min(9, max(1, 4.5 + s))
+            let level = Double(8 - y)
+            if level >= height { return 0 }
+            return level >= height - 1 ? 1.8 : 0.8
+        case .remembering:                                // squares collapsing into the centre
+            let ring = Double(max(abs(x - 4), abs(y - 4)))
+            if ring == 0 { return 1.2 }
+            let t = (ring + ph * 5).truncatingRemainder(dividingBy: 5) / 5
+            return t < 0.2 ? 1.8 : (t < 0.45 ? 0.8 : 0.15)
+        case .delegating:                                 // dots travelling out from the centre to four helpers
+            if x == 4 && y == 4 { return 1.5 }
+            guard abs(x - 4) == abs(y - 4) else { return 0 }
+            let k = Double(abs(x - 4)), pos = ph * 4
+            let runner = max(0, 1 - abs(k - pos)) * 1.7
+            return max(k == 3 ? 0.9 : 0.3, runner)
+        case .waiting:                                    // a pulsing hourglass with a falling grain
+            let half = [0, 2, 2, 1, 0, 1, 2, 2, 0][y]
+            guard y >= 1, y <= 7, abs(x - 4) <= half else { return 0 }
+            if x == 4, abs(Double(y) - (3 + ph * 3)) < 0.5 { return 2 }
+            return 0.55 + 0.6 * (0.5 + 0.5 * sin(ph * tau))
+        case .done:                                       // a tick drawn stroke by stroke, then glowing
+            let tick = [(1, 4), (2, 5), (3, 6), (4, 5), (5, 4), (6, 3), (7, 2)]
+            guard let i = tick.firstIndex(where: { $0.0 == x && $0.1 == y }) else { return 0 }
+            let drawn = ph * 16
+            if Double(i) > drawn { return 0 }
+            if drawn < 7, Double(i) > drawn - 1 { return 2 }
+            return drawn < 7 ? 1 : 1.25 + 0.5 * sin((ph - 0.44) * tau * 2)
+        }
+    }
+
+    static func frames(_ a: Activity, title: String) -> [CGImage] {
+        (0..<frameCount).compactMap { frame(a, title: title, phase: Double($0) / Double(frameCount)) }
+    }
+
+    static func frame(_ a: Activity, title: String, phase: Double) -> CGImage? {
+        let scale = 2, w = Pixelator.width * scale, h = Pixelator.height * scale
+        let space = CGColorSpace(name: CGColorSpace.sRGB)!
+        guard let ctx = CGContext(data: nil, width: w, height: h, bitsPerComponent: 8, bytesPerRow: w * 4, space: space,
+                                  bitmapInfo: CGImageAlphaInfo.noneSkipLast.rawValue) else { return nil }
+        ctx.setFillColor(CGColor(srgbRed: 0.024, green: 0.02, blue: 0.031, alpha: 1))
+        ctx.fill(CGRect(x: 0, y: 0, width: w, height: h))
+        ctx.translateBy(x: 0, y: CGFloat(h)); ctx.scaleBy(x: 1, y: -1)        // y grows downward from here on
+
+        let t = a.tint, pitch = 19.0, radius = 6.5
+        let left = (Double(w) - 8 * pitch) / 2, top = 22.0
+        func colour(_ v: Double, alpha: Double = 1) -> CGColor {
+            let lit = min(max(v, 0), 1), hot = min(max(v - 1, 0), 1)
+            func ch(_ c: Double) -> Double {
+                let base = c * 0.13 + 6
+                let mid = base + (c - base) * lit
+                return (mid + (250 - mid) * hot) / 255
+            }
+            return CGColor(srgbRed: ch(t.r), green: ch(t.g), blue: ch(t.b), alpha: alpha)
+        }
+        for y in 0..<9 {
+            for x in 0..<9 {
+                let v = level(a, x: x, y: y, phase: phase)
+                let cx = left + Double(x) * pitch, cy = top + Double(y) * pitch
+                if v > 0.6 {
+                    let g = radius * 1.9
+                    ctx.setFillColor(colour(v, alpha: 0.16 * min(v, 2)))
+                    ctx.fillEllipse(in: CGRect(x: cx - g, y: cy - g, width: g * 2, height: g * 2))
+                }
+                ctx.setFillColor(colour(v))
+                ctx.fillEllipse(in: CGRect(x: cx - radius, y: cy - radius, width: radius * 2, height: radius * 2))
+            }
+        }
+
+        let previous = NSGraphicsContext.current
+        NSGraphicsContext.current = NSGraphicsContext(cgContext: ctx, flipped: true)
+        let centred = NSMutableParagraphStyle(); centred.alignment = .center; centred.lineBreakMode = .byTruncatingTail
+        func rounded(_ size: CGFloat, _ weight: NSFont.Weight) -> NSFont {
+            let f = NSFont.systemFont(ofSize: size, weight: weight)
+            return f.fontDescriptor.withDesign(.rounded).flatMap { NSFont(descriptor: $0, size: size) } ?? f
+        }
+        let bright = NSColor(srgbRed: min(1, (t.r + 255) / 510 + 0.25), green: min(1, (t.g + 255) / 510 + 0.25), blue: min(1, (t.b + 255) / 510 + 0.25), alpha: 1)
+        (a.label as NSString).draw(with: CGRect(x: 6, y: 190, width: Double(w) - 12, height: 32), options: [.usesLineFragmentOrigin, .truncatesLastVisibleLine],
+                                   attributes: [.font: rounded(25, .semibold), .foregroundColor: bright, .paragraphStyle: centred])
+        (title as NSString).draw(with: CGRect(x: 8, y: 222, width: Double(w) - 16, height: 26), options: [.usesLineFragmentOrigin, .truncatesLastVisibleLine],
+                                 attributes: [.font: rounded(19, .medium), .foregroundColor: NSColor(white: 1, alpha: 0.62), .paragraphStyle: centred])
+        NSGraphicsContext.current = previous
+
+        guard let big = ctx.makeImage(),
+              let small = CGContext(data: nil, width: Pixelator.width, height: Pixelator.height, bitsPerComponent: 8, bytesPerRow: Pixelator.width * 4,
+                                    space: space, bitmapInfo: CGImageAlphaInfo.noneSkipLast.rawValue) else { return nil }
+        small.interpolationQuality = .high
+        small.draw(big, in: CGRect(x: 0, y: 0, width: Pixelator.width, height: Pixelator.height))
+        return small.makeImage()
+    }
+
+    static func blob(_ a: Activity, title: String) -> Data? {
+        Blob.make(frames: frames(a, title: title), ms: frameMS, quality: 0.5)
+    }
+}
+
+struct SessionInfo: Identifiable, Equatable {
+    let id: String
+    var title: String
+    var activity: Activity
+    var updated: Date
+}
+
+/// Follows every Claude Code session on this Mac and keeps the MiniToo showing what the most relevant one is doing.
+///
+/// Claude Code hooks run `hook.sh`, which drops each event as a small JSON file into the events folder.
+/// This class reads those files, works out each session's state, and pushes the matching animation.
+final class LiveStatus: ObservableObject {
+    @Published var enabled: Bool { didSet { UserDefaults.standard.set(enabled, forKey: "liveStatus"); if !enabled { shownKey = nil; device?.keepOpen = false; device?.release() } } }
+    @Published private(set) var sessions: [SessionInfo] = []
+    @Published private(set) var showing: String?      // id of the session on the display
+
+    let home: URL
+    var eventsFolder: URL { home.appendingPathComponent("events", isDirectory: true) }
+    var hookScript: URL { home.appendingPathComponent("hook.sh") }
+
+    private weak var device: MiniToo?
+    private var timer: Timer?
+    private var shownKey: String?
+    private var candidate: (key: String, since: Date)?
+    private var retryAfter = Date.distantPast
+    private var blobs: [String: Data] = [:]
+
+    init() {
+        let base = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
+        home = base.appendingPathComponent("Tessera", isDirectory: true)
+        enabled = UserDefaults.standard.object(forKey: "liveStatus") as? Bool ?? true
+    }
+
+    func start(device: MiniToo) {
+        guard timer == nil else { return }
+        self.device = device
+        let fm = FileManager.default
+        try? fm.createDirectory(at: eventsFolder, withIntermediateDirectories: true)
+        for f in (try? fm.contentsOfDirectory(at: eventsFolder, includingPropertiesForKeys: nil)) ?? [] { try? fm.removeItem(at: f) }
+        installHookScript()
+        let t = Timer(timeInterval: 0.25, repeats: true) { [weak self] _ in self?.tick() }
+        RunLoop.main.add(t, forMode: .common)
+        timer = t
+    }
+
+    /// The script Claude Code's hooks call. It only hands the event over; it never blocks or fails a session.
+    private func installHookScript() {
+        let script = """
+        #!/bin/sh
+        # Tessera status hook: passes a Claude Code event to Tessera. Does nothing unless Tessera is running.
+        d="$HOME/Library/Application Support/Tessera/events"
+        [ -d "$d" ] || exit 0
+        pgrep -qx Tessera || exit 0
+        t="$d/.$$.tmp"
+        cat > "$t" 2>/dev/null && mv -f "$t" "$d/$$-$(date +%s).json" 2>/dev/null
+        exit 0
+
+        """
+        if (try? String(contentsOf: hookScript, encoding: .utf8)) != script { try? script.write(to: hookScript, atomically: true, encoding: .utf8) }
+        try? FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: hookScript.path)
+    }
+
+    private func tick() {
+        ingest()
+        prune()
+        drive()
+        writeState()
+    }
+
+    /// Mirrors what Tessera currently believes into state.json, for troubleshooting and for other tools to read.
+    private var lastState = ""
+    private func writeState() {
+        let rows = sessions.map { ["title": $0.title, "activity": $0.activity.rawValue, "onDisplay": $0.id == showing] as [String: Any] }
+        let state: [String: Any] = ["enabled": enabled, "sessions": rows, "deviceError": device?.lastError ?? ""]
+        guard let d = try? JSONSerialization.data(withJSONObject: state, options: [.prettyPrinted, .sortedKeys]),
+              let text = String(data: d, encoding: .utf8), text != lastState else { return }
+        lastState = text
+        try? d.write(to: home.appendingPathComponent("state.json"), options: .atomic)
+    }
+
+    private func ingest() {
+        let fm = FileManager.default
+        let files = ((try? fm.contentsOfDirectory(at: eventsFolder, includingPropertiesForKeys: [.contentModificationDateKey])) ?? [])
+            .filter { $0.pathExtension == "json" }
+            .map { ($0, (try? $0.resourceValues(forKeys: [.contentModificationDateKey]).contentModificationDate) ?? Date()) }
+            .sorted { $0.1 < $1.1 }
+        guard !files.isEmpty else { return }
+        var list = sessions
+        for (url, when) in files {
+            defer { try? fm.removeItem(at: url) }
+            guard let d = try? Data(contentsOf: url), let e = (try? JSONSerialization.jsonObject(with: d)) as? [String: Any],
+                  let sid = e["session_id"] as? String else { continue }
+            let event = e["hook_event_name"] as? String ?? ""
+            if event == "SessionEnd" { list.removeAll { $0.id == sid }; continue }
+            guard let activity = Activity.from(event: e) else { continue }
+            if let i = list.firstIndex(where: { $0.id == sid }) {
+                list[i].activity = activity; list[i].updated = when
+                if event == "UserPromptSubmit" || event == "Stop" { list[i].title = Self.title(for: e) }
+            } else {
+                list.append(SessionInfo(id: sid, title: Self.title(for: e), activity: activity, updated: when))
+            }
+        }
+        sessions = list.sorted { $0.updated > $1.updated }
+    }
+
+    private func prune() {
+        let now = Date()
+        let kept = sessions.filter { now.timeIntervalSince($0.updated) < ($0.activity == .done ? 600 : 1800) }
+        if kept.count != sessions.count { sessions = kept }
+    }
+
+    /// The session worth showing: one that needs you, else the most recently active, else the most recently finished.
+    private var target: SessionInfo? {
+        sessions.first { $0.activity == .waiting } ?? sessions.first { $0.activity != .done } ?? sessions.first
+    }
+
+    private func drive() {
+        guard enabled, let device, let s = target else { if showing != nil, sessions.isEmpty { showing = nil }; return }
+        let key = s.title + "|" + s.activity.rawValue
+        guard key != shownKey else { return }
+        let now = Date()
+        if candidate?.key != key { candidate = (key, now) }
+        let settle = (s.activity == .waiting || s.activity == .done) ? 0.0 : 0.35      // skip states that flash past
+        guard now.timeIntervalSince(candidate!.since) >= settle, !device.busy, now >= retryAfter else { return }
+        guard device.link != .notPaired else { return }
+        let blob: Data
+        if let cached = blobs[key] { blob = cached }
+        else if let made = StatusArt.blob(s.activity, title: s.title) {
+            if blobs.count > 60 { blobs.removeAll() }
+            blobs[key] = made; blob = made
+        } else { return }
+        device.keepOpen = true
+        let sid = s.id
+        device.push(blob) { [weak self] ok in
+            guard let self else { return }
+            if ok { self.shownKey = key; self.showing = sid } else { self.retryAfter = Date().addingTimeInterval(6) }
+        }
+    }
+
+    /// The session's name: the title Claude gave it if the transcript has one, else its folder.
+    static func title(for e: [String: Any]) -> String {
+        if let path = e["transcript_path"] as? String, let h = FileHandle(forReadingAtPath: path) {
+            defer { try? h.close() }
+            let size = (try? h.seekToEnd()) ?? 0
+            let span: UInt64 = 400_000
+            try? h.seek(toOffset: size > span ? size - span : 0)
+            if let tail = try? h.readToEnd() {
+                let text = String(decoding: tail, as: UTF8.self)
+                for line in text.split(separator: "\n").reversed() where line.contains("\"custom-title\"") || line.contains("\"customTitle\"") {
+                    if let o = (try? JSONSerialization.jsonObject(with: Data(line.utf8))) as? [String: Any],
+                       let t = o["customTitle"] as? String, !t.isEmpty { return t }
+                }
+            }
+        }
+        let folder = URL(fileURLWithPath: e["cwd"] as? String ?? "").lastPathComponent
+        return folder.isEmpty || folder.hasPrefix("scratch-") ? "Claude session" : folder
+    }
+}

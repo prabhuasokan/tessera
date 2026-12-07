@@ -1,0 +1,87 @@
+import SwiftUI
+import ImageIO
+import UniformTypeIdentifiers
+
+@main
+enum Main {
+    static func main() {
+        let a = CommandLine.arguments
+        // Tessera --render <image> <out.png> [sharp|chunky|line] [fill|fit]   converts without opening a window
+        if a.count >= 4, a[1] == "--render" {
+            var s = PixelSettings()
+            if a.count > 4 { s.style = PixelStyle.allCases.first { $0.rawValue.lowercased().hasPrefix(a[4].lowercased()) } ?? .sharp }
+            if a.count > 5 { s.fit = a[5].lowercased() == "fit" ? .fit : .fill }
+            guard let src = Pixelator.load(URL(fileURLWithPath: a[2])), let out = Pixelator.render(src, s),
+                  let dest = CGImageDestinationCreateWithURL(URL(fileURLWithPath: a[3]) as CFURL, UTType.png.identifier as CFString, 1, nil) else {
+                FileHandle.standardError.write("could not convert \(a[2])\n".data(using: .utf8)!); exit(1)
+            }
+            CGImageDestinationAddImage(dest, out, nil)
+            exit(CGImageDestinationFinalize(dest) ? 0 : 1)
+        }
+        // Tessera --status-sheet <out.png> [title]   draws every status animation's frames into one picture
+        if a.count >= 3, a[1] == "--status-sheet" {
+            let title = a.count > 3 ? a[3] : "Divoom device setup"
+            let picks = [0, 3, 6, 9]
+            let w = Pixelator.width, h = Pixelator.height
+            guard let ctx = CGContext(data: nil, width: w * picks.count, height: h * Activity.allCases.count, bitsPerComponent: 8, bytesPerRow: 0,
+                                      space: CGColorSpace(name: CGColorSpace.sRGB)!, bitmapInfo: CGImageAlphaInfo.noneSkipLast.rawValue) else { exit(1) }
+            for (row, act) in Activity.allCases.enumerated() {
+                let frames = StatusArt.frames(act, title: title)
+                for (col, i) in picks.enumerated() where i < frames.count {
+                    ctx.draw(frames[i], in: CGRect(x: col * w, y: (Activity.allCases.count - 1 - row) * h, width: w, height: h))
+                }
+                let kb = (StatusArt.blob(act, title: title)?.count ?? 0) / 1024
+                print("\(act.label): \(kb) KB")
+            }
+            guard let img = ctx.makeImage(),
+                  let dest = CGImageDestinationCreateWithURL(URL(fileURLWithPath: a[2]) as CFURL, UTType.png.identifier as CFString, 1, nil) else { exit(1) }
+            CGImageDestinationAddImage(dest, img, nil)
+            exit(CGImageDestinationFinalize(dest) ? 0 : 1)
+        }
+        TesseraApp.main()
+    }
+}
+
+struct TesseraApp: App {
+    @StateObject private var device = MiniToo()
+    @StateObject private var library = Library()
+    @StateObject private var composer = ComposerModel()
+    @StateObject private var live = LiveStatus()
+    @StateObject private var music = MusicRoute()
+
+    var body: some Scene {
+        WindowGroup("Tessera") {
+            ContentView()
+                .environmentObject(device)
+                .environmentObject(library)
+                .environmentObject(composer)
+                .environmentObject(live)
+                .environmentObject(music)
+                .onReceive(NotificationCenter.default.publisher(for: NSApplication.willTerminateNotification)) { _ in music.stop() }
+                .frame(minWidth: 1040, minHeight: 700)
+                .preferredColorScheme(.dark)
+        }
+        .windowStyle(.hiddenTitleBar)
+        .commands {
+            CommandGroup(replacing: .newItem) {
+                Button("Open Image…") { composer.choose() }.keyboardShortcut("o")
+            }
+            CommandMenu("Display") {
+                Button("Push to Display") { composer.push(to: device) }
+                    .keyboardShortcut(.return).disabled(composer.output == nil || device.busy)
+                Button("Save to Library") { composer.save(to: library) }
+                    .keyboardShortcut("s").disabled(composer.output == nil)
+                Divider()
+                Toggle("Live Claude Status", isOn: $live.enabled).keyboardShortcut("l")
+                Toggle("Play Chrome's Sound on the MiniToo", isOn: $music.enabled).keyboardShortcut("m", modifiers: [.command, .shift])
+                Menu("Preview a Status") {
+                    ForEach(Activity.allCases) { act in
+                        Button(act.label) { if let b = StatusArt.blob(act, title: "Preview") { device.push(b) } }
+                    }
+                }.disabled(device.busy)
+                Divider()
+                Button("Show Library Folder") { NSWorkspace.shared.open(library.folder) }
+            }
+        }
+    }
+}
