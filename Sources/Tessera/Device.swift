@@ -45,6 +45,20 @@ final class MiniToo: NSObject, ObservableObject, IOBluetoothRFCOMMChannelDelegat
 
     var busy: Bool { progress != nil }
 
+    private(set) static weak var shared: MiniToo?
+    override init() { super.init(); MiniToo.shared = self }
+
+    /// Quitting halfway through an upload leaves the MiniToo frozen on its LOADING screen until it is
+    /// switched off and on, so every way out of the app waits here for the upload in flight to finish.
+    static func settleBeforeExit() {
+        let deadline = Date().addingTimeInterval(9)
+        while let d = shared, d.busy || d.opening, Date() < deadline {
+            RunLoop.current.run(mode: .default, before: Date().addingTimeInterval(0.05))
+        }
+        shared?.keepOpen = false
+        shared?.release()
+    }
+
     /// Live status pushes many times a minute, so it keeps the channel open instead of reconnecting each time.
     var keepOpen = false
 

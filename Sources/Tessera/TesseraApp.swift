@@ -38,6 +38,11 @@ enum Main {
             CGImageDestinationAddImage(dest, img, nil)
             exit(CGImageDestinationFinalize(dest) ? 0 : 1)
         }
+        // `kill`/`pkill` (how the app gets restarted after a rebuild) must not cut an upload short either
+        signal(SIGTERM, SIG_IGN)
+        let term = DispatchSource.makeSignalSource(signal: SIGTERM, queue: .main)
+        term.setEventHandler { MiniToo.settleBeforeExit(); exit(0) }
+        term.resume()
         TesseraApp.main()
     }
 }
@@ -57,7 +62,7 @@ struct TesseraApp: App {
                 .environmentObject(composer)
                 .environmentObject(live)
                 .environmentObject(music)
-                .onReceive(NotificationCenter.default.publisher(for: NSApplication.willTerminateNotification)) { _ in music.stop() }
+                .onReceive(NotificationCenter.default.publisher(for: NSApplication.willTerminateNotification)) { _ in music.stop(); MiniToo.settleBeforeExit() }
                 .frame(minWidth: 1040, minHeight: 700)
                 .preferredColorScheme(.dark)
         }
