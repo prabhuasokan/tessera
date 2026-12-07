@@ -205,6 +205,13 @@ enum StatusArt {
     static func blob(_ a: Activity, title: String) -> Data? {
         Blob.make(frames: frames(a, title: title), ms: frameMS, quality: 0.5)
     }
+
+    /// One still frame instead of an animation: a few kilobytes, so the MiniToo's own LOADING screen
+    /// (which it shows for as long as a picture takes to arrive) has almost no time to appear.
+    static func stillBlob(_ a: Activity, title: String) -> Data? {
+        guard let f = frame(a, title: title, phase: a == .done ? 0.9 : 0.6) else { return nil }
+        return Blob.make(frames: [f], ms: 500, quality: 0.6)
+    }
 }
 
 struct SessionInfo: Identifiable, Equatable {
@@ -220,6 +227,12 @@ struct SessionInfo: Identifiable, Equatable {
 /// This class reads those files, works out each session's state, and pushes the matching animation.
 final class LiveStatus: ObservableObject {
     @Published var enabled: Bool { didSet { UserDefaults.standard.set(enabled, forKey: "liveStatus"); if !enabled { shownKey = nil; device?.keepOpen = false; device?.release() } } }
+    /// Calm: a still picture, changed only when a session starts working, needs you, or finishes.
+    /// Off: an animation for every step (thinking, reading, searching…), which means many more uploads,
+    /// and the MiniToo shows its LOADING screen during each one.
+    @Published var calm: Bool = UserDefaults.standard.object(forKey: "calmStatus") as? Bool ?? true {
+        didSet { UserDefaults.standard.set(calm, forKey: "calmStatus"); shownKey = nil; candidate = nil }
+    }
     @Published private(set) var sessions: [SessionInfo] = []
     @Published private(set) var showing: String?      // id of the session on the display
 
@@ -320,21 +333,26 @@ final class LiveStatus: ObservableObject {
 
     /// The session worth showing: one that needs you, else the most recently active, else the most recently finished.
     private var target: SessionInfo? {
-        sessions.first { $0.activity == .waiting } ?? sessions.first { $0.activity != .done } ?? sessions.first
+        if let w = sessions.first(where: { $0.activity == .waiting }) { return w }
+        // calm mode stays with the session already on screen while it is still busy, instead of
+        // hopping between sessions each time one of them does something
+        if calm, let cur = sessions.first(where: { $0.id == showing && $0.activity != .done }) { return cur }
+        return sessions.first { $0.activity != .done } ?? sessions.first
     }
 
     private func drive() {
         guard enabled, let device, let s = target else { if showing != nil, sessions.isEmpty { showing = nil }; return }
-        let key = s.title + "|" + s.activity.rawValue
+        let shown: Activity = !calm || s.activity == .waiting || s.activity == .done ? s.activity : .working
+        let key = s.title + "|" + shown.rawValue + (calm ? "|still" : "")
         guard key != shownKey else { return }
         let now = Date()
         if candidate?.key != key { candidate = (key, now) }
-        let settle = (s.activity == .waiting || s.activity == .done) ? 0.0 : 0.35      // skip states that flash past
+        let settle = s.activity == .waiting ? 0.0 : calm ? 1.5 : s.activity == .done ? 0.0 : 0.35   // skip states that flash past
         guard now.timeIntervalSince(candidate!.since) >= settle, !device.busy, now >= retryAfter else { return }
         guard device.link != .notPaired else { return }
         let blob: Data
         if let cached = blobs[key] { blob = cached }
-        else if let made = StatusArt.blob(s.activity, title: s.title) {
+        else if let made = calm ? StatusArt.stillBlob(shown, title: s.title) : StatusArt.blob(shown, title: s.title) {
             if blobs.count > 60 { blobs.removeAll() }
             blobs[key] = made; blob = made
         } else { return }

@@ -73,6 +73,7 @@ struct TesseraApp: App {
                     .keyboardShortcut("s").disabled(composer.output == nil)
                 Divider()
                 Toggle("Live Claude Status", isOn: $live.enabled).keyboardShortcut("l")
+                Toggle("Calm Status (Fewer Updates, No Animation)", isOn: $live.calm)
                 Toggle("Play Chrome's Sound on the MiniToo", isOn: $music.enabled).keyboardShortcut("m", modifiers: [.command, .shift])
                 Menu("Preview a Status") {
                     ForEach(Activity.allCases) { act in
