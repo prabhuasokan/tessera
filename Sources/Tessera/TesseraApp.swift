@@ -78,8 +78,8 @@ struct TesseraApp: App {
                     .keyboardShortcut("s").disabled(composer.output == nil)
                 Divider()
                 Toggle("Live Claude Status", isOn: $live.enabled).keyboardShortcut("l")
-                Toggle("Instant Status (Stored Faces, No LOADING)", isOn: $live.instant)
-                Button("Store Status Faces on the MiniToo") { live.storeFaces() }.disabled(device.busy || live.storingFaces)
+                Toggle("Silent Status (No LOADING)", isOn: $live.instant)
+                Button("Refresh Status Pictures on the MiniToo") { live.storeFaces() }.disabled(device.busy || live.storingFaces)
                 Toggle("Calm Status (Fewer Updates, No Animation)", isOn: $live.calm).disabled(live.instant)
                 Toggle("Play Chrome's Sound on the MiniToo", isOn: $music.enabled).keyboardShortcut("m", modifiers: [.command, .shift])
                 Menu("Preview a Status") {

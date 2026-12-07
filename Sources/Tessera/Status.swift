@@ -242,24 +242,17 @@ final class LiveStatus: ObservableObject {
     @Published private(set) var storingFaces = false
     static let faces: [(page: Int, clock: Int, activity: Activity)] = [(0, 984, .working), (1, 986, .waiting), (2, 988, .done)]
 
-    /// Puts the three status animations into the MiniToo's custom faces (needed once, or again if they get replaced).
+    /// What each of the three faces currently holds ("session name|state"), remembered between launches.
+    private var slotKeys: [String] = (UserDefaults.standard.stringArray(forKey: "faceKeys") ?? []).count == 3
+        ? UserDefaults.standard.stringArray(forKey: "faceKeys")! : ["", "", ""]
+    private var slotUsed: [Date] = [.distantPast, .distantPast, .distantPast]
+    private var shownSlot: Int? = UserDefaults.standard.object(forKey: "faceShown") as? Int
+
+    /// Forgets what the faces hold, so each status is stored afresh the next time it's needed
+    /// (for when the MiniToo has lost them, e.g. the phone app replaced a face).
     func storeFaces() {
-        guard let device, !storingFaces, !device.busy else { return }
-        storingFaces = true
-        func step(_ i: Int) {
-            guard i < Self.faces.count else { storingFaces = false; shownKey = nil; return }
-            let f = Self.faces[i]
-            let clean = "{\"Command\":\"Channel/CleanCustom\",\"CustomPageIndex\":\(f.page),\"ClockId\":\(f.clock),\"ParentClockId\":0,\"ParentItemId\":\"\",\"DeviceId\":0}"
-            _ = device.sendRaw([0x01] + Array(clean.utf8))
-            DispatchQueue.main.asyncAfter(deadline: .now() + 2.5) { [weak self] in
-                guard let self, let blob = StatusArt.blob(f.activity, title: "Claude") else { self?.storingFaces = false; return }
-                device.storeFace(page: f.page, clockId: f.clock, blob: blob) { ok in
-                    guard ok else { self.storingFaces = false; return }
-                    DispatchQueue.main.asyncAfter(deadline: .now() + 1.5) { step(i + 1) }
-                }
-            }
-        }
-        step(0)
+        slotKeys = ["", "", ""]; UserDefaults.standard.set(slotKeys, forKey: "faceKeys")
+        shownKey = nil; candidate = nil
     }
 
     @Published private(set) var sessions: [SessionInfo] = []
@@ -337,8 +330,8 @@ final class LiveStatus: ObservableObject {
         if step.hasPrefix("wait ") { labNext = Date().addingTimeInterval(Double(step.dropFirst(5)) ?? 1); device.lab("… " + step); return true }
         if step.hasPrefix("face ") {                    // face <page> <clockId> <activity>
             let parts = step.split(separator: " ")
-            if parts.count == 4, let page = Int(parts[1]), let clock = Int(parts[2]), let act = Activity(rawValue: String(parts[3])),
-               let blob = StatusArt.blob(act, title: "Claude") {
+            if parts.count >= 4, let page = Int(parts[1]), let clock = Int(parts[2]), let act = Activity(rawValue: String(parts[3])),
+               let blob = StatusArt.blob(act, title: parts.count > 4 ? parts[4...].joined(separator: " ") : "Claude") {
                 device.storeFace(page: page, clockId: clock, blob: blob)
             } else { device.lab("! bad face step: " + step) }
             labNext = Date().addingTimeInterval(1)
@@ -396,6 +389,7 @@ final class LiveStatus: ObservableObject {
     /// The session worth showing: one that needs you, else the most recently active, else the most recently finished.
     private var target: SessionInfo? {
         if let w = sessions.first(where: { $0.activity == .waiting }) { return w }
+        if instant { return sessions.first }          // otherwise whichever session did something most recently
         // calm mode stays with the session already on screen while it is still busy, instead of
         // hopping between sessions each time one of them does something
         // …but only while that session keeps showing signs of life, so a session that went quiet
@@ -408,17 +402,44 @@ final class LiveStatus: ObservableObject {
     private func drive() {
         guard enabled, let device, let s = target else { if showing != nil, sessions.isEmpty { showing = nil }; return }
         if instant {
+            // The picture (state + session name) is stored in a face that is NOT on screen, then switched to.
+            // Storing a hidden face and switching faces are both silent, so LOADING never shows.
             guard !storingFaces else { return }
             let cat: Activity = s.activity == .waiting ? .waiting : s.activity == .done ? .done : .working
-            let key = "face|" + cat.rawValue
+            let key = s.title + "|" + cat.rawValue
             if key == shownKey { if showing != s.id { showing = s.id }; return }
             let now = Date()
             if candidate?.key != key { candidate = (key, now) }
-            guard now.timeIntervalSince(candidate!.since) >= (cat == .waiting ? 0.0 : 1.0), !device.busy, now >= retryAfter,
-                  device.link != .notPaired, let clock = Self.faces.first(where: { $0.activity == cat })?.clock else { return }
+            guard now.timeIntervalSince(candidate!.since) >= (cat == .waiting ? 0.0 : 0.6), !device.busy, now >= retryAfter,
+                  device.link != .notPaired else { return }
             device.keepOpen = true
-            if device.sendRaw(MiniToo.faceSelectCommand(clockId: clock)) { shownKey = key; showing = s.id }
-            else { retryAfter = now.addingTimeInterval(3) }
+            if let i = slotKeys.firstIndex(of: key) {                       // already on the MiniToo: instant
+                if device.sendRaw(MiniToo.faceSelectCommand(clockId: Self.faces[i].clock)) {
+                    shownKey = key; showing = s.id; shownSlot = i; slotUsed[i] = now
+                    UserDefaults.standard.set(i, forKey: "faceShown")
+                } else { retryAfter = now.addingTimeInterval(3) }
+                return
+            }
+            guard let victim = (0..<3).filter({ $0 != shownSlot }).min(by: { slotUsed[$0] < slotUsed[$1] }),
+                  let blob = blobs[key] ?? StatusArt.blob(cat, title: s.title) else { return }
+            if blobs.count > 60 { blobs.removeAll() }
+            blobs[key] = blob
+            let f = Self.faces[victim]
+            let clean = "{\"Command\":\"Channel/CleanCustom\",\"CustomPageIndex\":\(f.page),\"ClockId\":\(f.clock),\"ParentClockId\":0,\"ParentItemId\":\"\",\"DeviceId\":0}"
+            guard device.sendRaw([0x01] + Array(clean.utf8)) else { retryAfter = now.addingTimeInterval(3); return }
+            storingFaces = true
+            slotKeys[victim] = ""
+            UserDefaults.standard.set(slotKeys, forKey: "faceKeys")
+            DispatchQueue.main.asyncAfter(deadline: .now() + 1.2) { [weak self] in
+                device.storeFace(page: f.page, clockId: f.clock, blob: blob) { ok in
+                    guard let self else { return }
+                    self.storingFaces = false
+                    if ok {
+                        self.slotKeys[victim] = key; self.slotUsed[victim] = Date()
+                        UserDefaults.standard.set(self.slotKeys, forKey: "faceKeys")
+                    } else { self.retryAfter = Date().addingTimeInterval(6) }
+                }
+            }
             return
         }
         let shown: Activity = !calm || s.activity == .waiting || s.activity == .done ? s.activity : .working

@@ -240,7 +240,7 @@ final class MiniToo: NSObject, ObservableObject, IOBluetoothRFCOMMChannelDelegat
             } else if faceStage == 2, inbox.range(of: Data([0x04, 0xbe, 0x55, 0x00])) != nil {   // "ready, send the pieces"
                 acked = true; inbox = Data()
                 watchdog?.invalidate()
-                let t = Timer(timeInterval: 0.02, repeats: true) { [weak self] _ in self?.sendNextChunk() }
+                let t = Timer(timeInterval: MusicRoute.miniTooIsPlaying() ? Self.gentlePace : 0.01, repeats: true) { [weak self] _ in self?.sendNextChunk() }
                 RunLoop.main.add(t, forMode: .common)
                 streamTimer = t
             }
