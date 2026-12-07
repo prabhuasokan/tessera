@@ -152,6 +152,7 @@ struct ContentView: View {
                 HStack(alignment: .top, spacing: 14) {
                     Composer()
                     VStack(spacing: 14) {
+                        MirrorPanel().frame(height: 214)
                         LibraryPanel()
                         SessionsPanel().frame(height: 176)
                     }
@@ -465,6 +466,30 @@ struct ItemCard: View {
 }
 
 // MARK: - Claude sessions
+
+/// A live copy of what Tessera last put on the MiniToo's screen.
+struct MirrorPanel: View {
+    @EnvironmentObject var device: MiniToo
+
+    var body: some View {
+        Panel(title: "On the MiniToo", symbol: "display", tint: Ink.violet) {
+            HStack(alignment: .center, spacing: 14) {
+                ScreenImage(frames: device.mirror, ms: device.mirrorMS)
+                    .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
+                    .overlay(RoundedRectangle(cornerRadius: 8, style: .continuous).stroke(.white.opacity(0.12), lineWidth: 1))
+                    .frame(width: 190)
+                VStack(alignment: .leading, spacing: 6) {
+                    Text(device.mirror.isEmpty ? "Nothing sent yet" : device.mirrorLabel)
+                        .font(.system(size: 12, weight: .semibold)).fixedSize(horizontal: false, vertical: true)
+                    Text("What Tessera last sent. Changes made on the MiniToo itself don't show here.")
+                        .font(.system(size: 10)).foregroundStyle(Ink.dim).fixedSize(horizontal: false, vertical: true)
+                }
+                Spacer(minLength: 0)
+            }
+            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .leading)
+        }
+    }
+}
 
 struct SessionsPanel: View {
     @EnvironmentObject var live: LiveStatus

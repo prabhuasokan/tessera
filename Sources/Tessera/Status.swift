@@ -346,6 +346,7 @@ final class LiveStatus: ObservableObject {
     /// face and switched to exactly as its first minute begins; a fresh one replaces it before it runs out.
     static let clockFrames = 12
     private var clockNext: (start: Int, key: String)?
+    private var mirrorMinute = 0
 
     private func driveClock(_ device: MiniToo) {
         if showing != nil { showing = nil }
@@ -355,6 +356,10 @@ final class LiveStatus: ObservableObject {
         device.keepOpen = true
         var shownStart: Int? = nil
         if let k = shownKey, k.hasPrefix("clock|") { shownStart = Int(k.dropFirst(6)) }
+        if shownStart != nil, m != mirrorMinute, let f = StatusArt.clockFrame(now) {     // keep the mirror's clock in step
+            mirrorMinute = m
+            device.setMirror(frames: [f], ms: 500, label: "Clock")
+        }
 
         if let n = clockNext {
             guard let slot = slotKeys.firstIndex(of: n.key) else { clockNext = nil; return }
@@ -483,7 +488,7 @@ final class LiveStatus: ObservableObject {
     private var lastState = ""
     private func writeState() {
         let rows = sessions.map { ["title": $0.title, "activity": $0.activity.rawValue, "onDisplay": $0.id == showing] as [String: Any] }
-        let state: [String: Any] = ["enabled": enabled, "sessions": rows, "deviceError": device?.lastError ?? ""]
+        let state: [String: Any] = ["enabled": enabled, "sessions": rows, "deviceError": device?.lastError ?? "", "display": device?.mirrorLabel ?? ""]
         guard let d = try? JSONSerialization.data(withJSONObject: state, options: [.prettyPrinted, .sortedKeys]),
               let text = String(data: d, encoding: .utf8), text != lastState else { return }
         lastState = text
@@ -595,6 +600,11 @@ final class LiveStatus: ObservableObject {
                 device.rawFailed = { [weak self] in self?.shownKey = nil }          // never sent: try again
                 if device.sendRaw(MiniToo.faceSelectCommand(clockId: Self.faces[slot].clock)) {
                     shownKey = n.key; showing = n.s.id; shownSlot = slot; shownSince = now; slotUsed[slot] = now
+                    let parts = n.key.split(separator: "|"), act = Activity(rawValue: String(parts.last ?? "")) ?? .working
+                    if let blob = blobs[n.key] ?? StatusArt.blob(act, title: n.s.title) {
+                        blobs[n.key] = blob
+                        device.setMirror(blob: blob, label: "\(n.s.title) · \(act.label)")
+                    }
                     UserDefaults.standard.set(slot, forKey: "faceShown")
                 } else { retryAfter = now.addingTimeInterval(3) }
                 return

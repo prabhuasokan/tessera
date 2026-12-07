@@ -1,5 +1,7 @@
 import Foundation
 import IOBluetooth
+import ImageIO
+import UniformTypeIdentifiers
 
 /// Talks to a Divoom MiniToo over Bluetooth Classic (RFCOMM channel 1).
 ///
@@ -44,6 +46,34 @@ final class MiniToo: NSObject, ObservableObject, IOBluetoothRFCOMMChannelDelegat
     private var opening = false
 
     var busy: Bool { progress != nil }
+
+    // MARK: mirror
+
+    /// What Tessera last put on the MiniToo's screen. The MiniToo can't report its own screen, so this is a
+    /// record of what was sent; it won't know about changes made with the MiniToo's buttons or the phone app.
+    @Published private(set) var mirror: [CGImage] = []
+    @Published private(set) var mirrorMS = 500
+    @Published private(set) var mirrorLabel = ""
+
+    func setMirror(blob: Data, label: String) {
+        if let p = Blob.parse(blob) { setMirror(frames: p.frames, ms: p.ms, label: label) }
+    }
+
+    func setMirror(frames: [CGImage], ms: Int, label: String) {
+        guard !frames.isEmpty else { return }
+        mirror = frames; mirrorMS = ms; mirrorLabel = label
+        // also kept as a picture file (3x, sharp pixels), so the screen can be looked at without the window
+        let f = frames[frames.count > 1 ? frames.count * 6 / 10 : 0], k = 3
+        let url = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0].appendingPathComponent("Tessera/display.png")
+        guard let ctx = CGContext(data: nil, width: f.width * k, height: f.height * k, bitsPerComponent: 8, bytesPerRow: 0,
+                                  space: CGColorSpace(name: CGColorSpace.sRGB)!, bitmapInfo: CGImageAlphaInfo.noneSkipLast.rawValue) else { return }
+        ctx.interpolationQuality = .none
+        ctx.draw(f, in: CGRect(x: 0, y: 0, width: f.width * k, height: f.height * k))
+        guard let big = ctx.makeImage(),
+              let dest = CGImageDestinationCreateWithURL(url as CFURL, UTType.png.identifier as CFString, 1, nil) else { return }
+        CGImageDestinationAddImage(dest, big, nil)
+        CGImageDestinationFinalize(dest)
+    }
 
     private(set) var address: String?
     private(set) static weak var shared: MiniToo?
@@ -363,6 +393,7 @@ final class MiniToo: NSObject, ObservableObject, IOBluetoothRFCOMMChannelDelegat
         streamTimer?.invalidate(); streamTimer = nil
         watchdog?.invalidate(); watchdog = nil
         progress = nil
+        if ok, faceJSON == nil, !blob.isEmpty { setMirror(blob: Data(blob), label: "Pushed picture") }   // a face store is off screen
         blob = []
         faceJSON = nil; faceStage = 0
         if !(ok && keepOpen) {

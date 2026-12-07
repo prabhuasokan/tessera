@@ -70,7 +70,7 @@ struct TesseraApp: App {
                 .environmentObject(live)
                 .environmentObject(music)
                 .onReceive(NotificationCenter.default.publisher(for: NSApplication.willTerminateNotification)) { _ in music.stop(); MiniToo.settleBeforeExit() }
-                .frame(minWidth: 1040, minHeight: 700)
+                .frame(minWidth: 1040, minHeight: 780)
                 .preferredColorScheme(.dark)
         }
         .windowStyle(.hiddenTitleBar)
