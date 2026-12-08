@@ -257,6 +257,15 @@ struct SessionInfo: Identifiable, Equatable {
     var title: String
     var activity: Activity
     var updated: Date
+    /// When the session entered its current phase (working, waiting or done).
+    var since: Date
+    /// The `claude` process running it, for finding the app it lives in.
+    var pid: Int32? = nil
+    /// Said nothing for a long while without finishing (interrupted, or closed without saying so).
+    var quiet = false
+
+    enum Phase { case waiting, working, done }
+    var phase: Phase { activity == .waiting ? .waiting : activity == .done ? .done : .working }
 }
 
 /// Follows every Claude Code session on this Mac and keeps the MiniToo showing what the most relevant one is doing.
@@ -420,6 +429,8 @@ final class LiveStatus: ObservableObject {
         try? fm.createDirectory(at: eventsFolder, withIntermediateDirectories: true)
         for f in (try? fm.contentsOfDirectory(at: eventsFolder, includingPropertiesForKeys: nil)) ?? [] { try? fm.removeItem(at: f) }
         installHookScript()
+        bar = SessionMenuBar(live: self)
+        bar?.setShown(menuBar)
         let t = Timer(timeInterval: 0.25, repeats: true) { [weak self] _ in self?.tick() }
         RunLoop.main.add(t, forMode: .common)
         timer = t
@@ -434,7 +445,15 @@ final class LiveStatus: ObservableObject {
         [ -d "$d" ] || exit 0
         pgrep -qx Tessera || exit 0
         t="$d/.$$.tmp"
-        cat > "$t" 2>/dev/null && mv -f "$t" "$d/$$-$(date +%s).json" 2>/dev/null
+        cat > "$t" 2>/dev/null || exit 0
+        # the claude process behind this event (skipping the shells in between), so Tessera can find its app
+        p=$PPID; n=0
+        while [ "$n" -lt 4 ]; do
+          c=$(ps -o comm= -p "$p" 2>/dev/null) || break
+          case "${c##*/}" in sh|bash|zsh|dash|-sh|-bash|-zsh) p=$(ps -o ppid= -p "$p" 2>/dev/null | tr -d ' ');; *) break;; esac
+          n=$((n+1))
+        done
+        mv -f "$t" "$d/$$-$(date +%s)-p$p.json" 2>/dev/null
         exit 0
 
         """
@@ -445,6 +464,7 @@ final class LiveStatus: ObservableObject {
     private func tick() {
         ingest()
         prune()
+        pruneBoard()
         if !runLab() { drive() }
         writeState()
     }
@@ -502,31 +522,89 @@ final class LiveStatus: ObservableObject {
             .map { ($0, (try? $0.resourceValues(forKeys: [.contentModificationDateKey]).contentModificationDate) ?? Date()) }
             .sorted { $0.1 < $1.1 }
         guard !files.isEmpty else { return }
-        var list = sessions
+        var list = sessions, all = board
         for (url, when) in files {
             defer { try? fm.removeItem(at: url) }
             guard let d = try? Data(contentsOf: url), let e = (try? JSONSerialization.jsonObject(with: d)) as? [String: Any],
                   let sid = e["session_id"] as? String else { continue }
             let event = e["hook_event_name"] as? String ?? ""
-            if event == "SessionEnd" { list.removeAll { $0.id == sid }; continue }
-            device?.lab("event \(event) \(e["tool_name"] as? String ?? "") [\(Self.title(for: e).prefix(24))] -> \(Activity.from(event: e)?.rawValue ?? "-")")
+            if event == "SessionEnd" { list.removeAll { $0.id == sid }; all.removeAll { $0.id == sid }; continue }
+            let title = Self.title(for: e)
+            device?.lab("event \(event) \(e["tool_name"] as? String ?? "") [\(title.prefix(24))] -> \(Activity.from(event: e)?.rawValue ?? "-")")
             guard var activity = Activity.from(event: e) else { continue }
             // Tidying up a long conversation ("compacting") can happen while a session is idle. Afterwards the
             // session goes back to what it was doing before, which for an idle session means Done, not Working.
-            if event == "PreCompact" { beforeCompact[sid] = list.first(where: { $0.id == sid })?.activity ?? .done }
+            if event == "PreCompact" { beforeCompact[sid] = (list.first { $0.id == sid } ?? all.first { $0.id == sid })?.activity ?? .done }
             if event == "PostCompact" { activity = beforeCompact.removeValue(forKey: sid) ?? .done }
-            if let i = list.firstIndex(where: { $0.id == sid }) {
-                // A finished session only comes back to life on a new prompt or a new tool call; a
-                // straggling "tool finished" report that lands after the turn ended must not revive it.
-                if list[i].activity == .done, event != "UserPromptSubmit", event != "PreToolUse", event != "PermissionRequest" { continue }
-                list[i].activity = activity; list[i].updated = when
-                if event == "UserPromptSubmit" || event == "Stop" { list[i].title = Self.title(for: e) }
-            } else {
-                list.append(SessionInfo(id: sid, title: Self.title(for: e), activity: activity, updated: when))
-                if firstSeen[sid] == nil { firstSeen[sid] = when }
-            }
+            let pid = Self.pid(from: url)
+            Self.apply(sid: sid, event: event, activity: activity, title: title, when: when, pid: pid, to: &list)
+            Self.apply(sid: sid, event: event, activity: activity, title: title, when: when, pid: pid, to: &all)
+            if firstSeen[sid] == nil { firstSeen[sid] = when }
         }
         sessions = list.sorted { $0.updated > $1.updated }
+        if all != board { board = all }
+    }
+
+    private static func apply(sid: String, event: String, activity: Activity, title: String, when: Date, pid: Int32?, to list: inout [SessionInfo]) {
+        guard let i = list.firstIndex(where: { $0.id == sid }) else {
+            list.append(SessionInfo(id: sid, title: title, activity: activity, updated: when, since: when, pid: pid)); return
+        }
+        // A finished session only comes back to life on a new prompt or a new tool call; a
+        // straggling "tool finished" report that lands after the turn ended must not revive it.
+        if list[i].activity == .done, !list[i].quiet, event != "UserPromptSubmit", event != "PreToolUse", event != "PermissionRequest" { return }
+        let before = list[i].phase, wasQuiet = list[i].quiet
+        list[i].activity = activity; list[i].updated = when; list[i].quiet = false
+        if list[i].phase != before || wasQuiet { list[i].since = when }
+        if event == "UserPromptSubmit" || event == "Stop" { list[i].title = title }
+        if let pid { list[i].pid = pid }
+    }
+
+    /// The claude process id the hook put in the event's file name ("…-p1234.json").
+    private static func pid(from url: URL) -> Int32? {
+        let name = url.deletingPathExtension().lastPathComponent
+        guard let r = name.range(of: "-p", options: .backwards) else { return nil }
+        return Int32(name[r.upperBound...]).flatMap { $0 > 1 ? $0 : nil }
+    }
+
+    // MARK: the menu bar
+
+    /// Every session, kept much longer than the MiniToo's list: Done and Waiting stay until you get to them.
+    @Published private(set) var board: [SessionInfo] = []
+    @Published var menuBar: Bool = UserDefaults.standard.object(forKey: "menuBar") as? Bool ?? true {
+        didSet { UserDefaults.standard.set(menuBar, forKey: "menuBar"); bar?.setShown(menuBar) }
+    }
+    private var bar: SessionMenuBar?
+
+    private func pruneBoard() {
+        let now = Date()
+        var all = board
+        for i in all.indices where all[i].phase == .working && now.timeIntervalSince(all[i].updated) > 12 * 60 {
+            // working but silent for twelve minutes: it was interrupted or closed without saying so
+            all[i].activity = .done; all[i].quiet = true; all[i].since = all[i].updated
+        }
+        all.removeAll { now.timeIntervalSince($0.updated) > 4 * 3600 }
+        if all != board { board = all }
+    }
+
+    /// Brings the session's app to the front, and puts the session on the MiniToo when the joystick picks it.
+    @discardableResult
+    func jump(to s: SessionInfo) -> Bool {
+        if manual, sessions.contains(where: { $0.id == s.id }) { focusID = s.id }
+        guard let pid = s.pid, let app = Self.app(for: pid) else { return false }
+        return app.activate()
+    }
+
+    /// The app a claude process runs in: the first ordinary app among its parents (Terminal, the Claude app, an editor…).
+    static func app(for pid: Int32) -> NSRunningApplication? {
+        var p = pid
+        for _ in 0..<24 where p > 1 {
+            if let a = NSRunningApplication(processIdentifier: p), a.activationPolicy == .regular { return a }
+            var info = kinfo_proc(), size = MemoryLayout<kinfo_proc>.stride
+            var mib: [Int32] = [CTL_KERN, KERN_PROC, KERN_PROC_PID, p]
+            guard sysctl(&mib, 4, &info, &size, nil, 0) == 0, size > 0 else { return nil }
+            p = info.kp_eproc.e_ppid
+        }
+        return nil
     }
 
     private func prune() {
