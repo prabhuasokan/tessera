@@ -100,6 +100,7 @@ struct TesseraApp: App {
                 Divider()
                 Toggle("Live Claude Status", isOn: $live.enabled).keyboardShortcut("l")
                 Toggle("Show Claude Sessions in the Menu Bar", isOn: $live.menuBar)
+                Toggle("Show Claude Sessions on the Notch", isOn: $live.notch)
                 Toggle("Choose the Session with the Joystick", isOn: $live.manual)
                 Button("Next Session") { live.flip(1) }.keyboardShortcut("]").disabled(!live.manual)
                 Button("Previous Session") { live.flip(-1) }.keyboardShortcut("[").disabled(!live.manual)

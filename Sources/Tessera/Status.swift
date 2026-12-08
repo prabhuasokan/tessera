@@ -431,6 +431,8 @@ final class LiveStatus: ObservableObject {
         installHookScript()
         bar = SessionMenuBar(live: self)
         bar?.setShown(menuBar)
+        island = NotchIsland(live: self)
+        island?.setShown(notch)
         let t = Timer(timeInterval: 0.25, repeats: true) { [weak self] _ in self?.tick() }
         RunLoop.main.add(t, forMode: .common)
         timer = t
@@ -574,6 +576,10 @@ final class LiveStatus: ObservableObject {
         didSet { UserDefaults.standard.set(menuBar, forKey: "menuBar"); bar?.setShown(menuBar) }
     }
     private var bar: SessionMenuBar?
+    @Published var notch: Bool = UserDefaults.standard.object(forKey: "notchIsland") as? Bool ?? true {
+        didSet { UserDefaults.standard.set(notch, forKey: "notchIsland"); island?.setShown(notch) }
+    }
+    private var island: NotchIsland?
 
     private func pruneBoard() {
         let now = Date()
