@@ -133,23 +133,19 @@ final class NotchModel: ObservableObject {
     }
 
     /// At rest the island tells one story, left of the camera: the most important session's sign and name (coral pulse =
-    /// needs you, amber bars = working, green tick = done), then a small dot in its colour for each other session.
-    /// The right side stays clear for the menu bar icons.
+    /// needs you, amber bars = working), then how many sessions there are in all. When everything is done it shrinks to
+    /// a single green tick. The right side stays clear for the menu bar icons.
     static let nameMax: CGFloat = 120
     static func nameWidth(_ t: String) -> CGFloat { min(nameMax, (t as NSString).size(withAttributes: [.font: earFont]).width.rounded(.up) + 3) }
-    static let sign: CGFloat = 16, pad: CGFloat = 11, dot: CGFloat = 6, dotGap: CGFloat = 3, maxDots = 4
-
-    static func others(_ b: [SessionInfo]) -> [SessionInfo] {
-        guard let l = lead(b) else { return [] }
-        let rank: (SessionInfo.Phase) -> Int = { $0 == .waiting ? 0 : $0 == .working ? 1 : 2 }
-        return b.filter { $0.id != l.id }.sorted { rank($0.phase) < rank($1.phase) }
-    }
+    static let sign: CGFloat = 16, pad: CGFloat = 11
+    static let countFont = NSFont.monospacedDigitSystemFont(ofSize: 11, weight: .bold)
+    static func countWidth(_ n: Int) -> CGFloat { ("\(n)" as NSString).size(withAttributes: [.font: countFont]).width.rounded(.up) + 12 }
 
     func leftEar(board: [SessionInfo]) -> CGFloat {
         guard let l = Self.lead(board) else { return 0 }
-        let n = min(Self.others(board).count, Self.maxDots)
-        let dots = n == 0 ? 0 : 8 + CGFloat(n) * Self.dot + CGFloat(n - 1) * Self.dotGap
-        return (Self.pad * 2 + Self.sign + 6 + Self.nameWidth(l.title) + dots).rounded(.up)
+        if l.phase == .done { return Self.pad * 2 + Self.sign }          // all finished: just the tick
+        let count = board.count > 1 ? 6 + Self.countWidth(board.count) : 0
+        return (Self.pad * 2 + Self.sign + 6 + Self.nameWidth(l.title) + count).rounded(.up)
     }
     func rightEar(board: [SessionInfo]) -> CGFloat { 0 }
     static let flare: CGFloat = 7          // the little outward curve where the island meets the top edge
@@ -161,7 +157,7 @@ final class NotchModel: ObservableObject {
         case .alert: return CGSize(width: max(notch.width + 2 * Self.ear, 380), height: notch.height + 54)
         case .open:
             let rows = max(1, min(board.count, 6))
-            return CGSize(width: 420, height: notch.height + 40 + CGFloat(rows) * 46 + (board.isEmpty ? 4 : 12))
+            return CGSize(width: 420, height: notch.height + 14 + CGFloat(rows) * 44 + (board.isEmpty ? 16 : 0))
         }
     }
 
@@ -228,11 +224,10 @@ struct NotchView: View {
         .animation(.spring(response: 0.42, dampingFraction: 0.78), value: board.count)
     }
 
-    /// The island at rest: the leading session's sign and name, then a dot for each other session.
+    /// The island at rest: the leading session's sign and name, then how many sessions there are.
     @ViewBuilder
     private func ears(_ board: [SessionInfo]) -> some View {
         if let l = NotchModel.lead(board) {
-            let others = NotchModel.others(board)
             HStack(spacing: 0) {
                 HStack(spacing: 6) {
                     Group {
@@ -244,16 +239,14 @@ struct NotchView: View {
                         }
                     }
                     .frame(width: NotchModel.sign)
+                    if l.phase != .done {
                     Text(l.title).font(Font(NotchModel.earFont)).foregroundStyle(.white.opacity(0.92))
                         .lineLimit(1).truncationMode(.tail).frame(width: NotchModel.nameWidth(l.title), alignment: .leading)
-                    if !others.isEmpty {
-                        HStack(spacing: NotchModel.dotGap) {
-                            ForEach(others.prefix(NotchModel.maxDots)) { o in
-                                Circle().fill(Color(nsColor: o.quiet ? NSColor(white: 0.6, alpha: 1) : SessionPalette.colour(o.phase)))
-                                    .frame(width: NotchModel.dot, height: NotchModel.dot)
-                            }
-                        }
-                        .padding(.leading, 2)
+                    if board.count > 1 {
+                        Text("\(board.count)").font(Font(NotchModel.countFont)).foregroundStyle(.white.opacity(0.85))
+                            .frame(width: NotchModel.countWidth(board.count), height: 17)
+                            .background(Capsule().fill(Color.white.opacity(0.16)))
+                    }
                     }
                     Spacer(minLength: 0)
                 }
