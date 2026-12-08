@@ -572,7 +572,9 @@ final class LiveStatus: ObservableObject {
 
     /// Every session, kept much longer than the MiniToo's list: Done and Waiting stay until you get to them.
     @Published private(set) var board: [SessionInfo] = []
-    @Published var menuBar: Bool = UserDefaults.standard.object(forKey: "menuBar") as? Bool ?? true {
+    /// The menu bar dots are for Macs without a notch; with one, the notch island does the job (both can be on).
+    @Published var menuBar: Bool = UserDefaults.standard.object(forKey: "menuBar") as? Bool
+        ?? !NSScreen.screens.contains { $0.safeAreaInsets.top > 0 } {
         didSet { UserDefaults.standard.set(menuBar, forKey: "menuBar"); bar?.setShown(menuBar) }
     }
     private var bar: SessionMenuBar?
