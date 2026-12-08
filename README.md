@@ -10,6 +10,14 @@ A small Mac app for driving a **Divoom MiniToo** — the retro-PC Bluetooth pixe
 
 Tessera is an independent project. It is not made by, affiliated with, or endorsed by Divoom.
 
+## Inspiration
+
+There's no practical reason for this. A menu bar icon could do the same job.
+
+But a tiny retro computer on the desk, glowing with pixel art, is more fun. While Claude works, it puts on a show: amber for thinking, blue for reading, a flourish when something's done, the session's name underneath. Flick the orange joystick to see the next session. When nothing's running, it quietly becomes a clock. Its speaker thumps along to whatever's playing.
+
+Tessera exists because it's delightful to have a small, silly, programmable companion that reacts to the work happening on the big machine. It's part desk toy, part pixel canvas, part sidekick. And it's a fun thing to hack on.
+
 ## What it does
 
 - **Pixelate and push** — drop an image, pick a style (sharp, chunky, line art), push it to the display.
