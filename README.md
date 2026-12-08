@@ -23,7 +23,7 @@ Tessera exists because it's delightful to have a small, silly, programmable comp
 - **Pixelate and push** — drop an image, pick a style (sharp, chunky, line art), push it to the display.
 - **Library** — everything saved, pushable again any time.
 - **Live Claude status** — shows what each Claude Code session is doing (Thinking, Reading, Writing, Waiting for you, Done…) with the session's name. Several sessions take turns on screen, or flip between them with the MiniToo's joystick. When nothing is running it shows the time.
-- **Notch island** — Claude sessions live on the MacBook's notch, like a Dynamic Island: amber bars while they work, coral when one needs you, green when they're done. It drops down to tell you when a session needs you or finishes; hover over it for the list, and click a session to jump to its app. On Macs without a notch, the same appears as dots in the menu bar.
+- **Notch island** — Claude sessions live on the MacBook's notch, like a Dynamic Island: amber bars while they work, a coral pulse with the session's name when one needs you, a green tick when they're done, each with a count. It drops down to tell you when a session needs you or finishes; hover over it for the list, and click a session to jump to its app. On Macs without a notch, the same appears as dots in the menu bar.
 - **Mirror** — the app shows what is on the MiniToo's screen right now.
 - **Brightness** slider, and a **Music** switch that plays Chrome's sound on the MiniToo while the rest of the Mac stays on its own speakers.
 

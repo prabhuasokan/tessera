@@ -132,18 +132,37 @@ final class NotchModel: ObservableObject {
         return b.min { rank($0.phase) != rank($1.phase) ? rank($0.phase) < rank($1.phase) : $0.updated > $1.updated }
     }
 
-    static func words(_ s: SessionInfo) -> String { s.phase == .waiting ? "Needs you" : s.quiet ? "Went quiet" : s.activity.label }
-
-    /// At rest the island is lopsided. The left side, next to the app menus (usually empty near the camera), carries the
-    /// session's name and what it's doing; the right side, where menu bar icons crowd in, keeps to a sign and a count.
-    func leftEar(board: [SessionInfo]) -> CGFloat {
-        guard let s = Self.lead(board) else { return 0 }
-        let a: [NSAttributedString.Key: Any] = [.font: Self.earFont]
-        let text = (s.title as NSString).size(withAttributes: a).width + 8 + (Self.words(s) as NSString).size(withAttributes: a).width
-        return min(Self.leftMax, 12 + 20 + 7 + text + 12).rounded(.up)
+    /// At rest the island speaks in signs: coral pulse = needs you, amber bars = working, green tick = done, each with a
+    /// count when there's more than one. Only a session that needs you gets its name, so you know which one to go to.
+    /// Left of the camera: needs you, then working. Right (where menu bar icons crowd in): done.
+    struct Rest {
+        var waiting: [SessionInfo] = [], working = 0, done = 0
+        init(_ b: [SessionInfo]) {
+            waiting = b.filter { $0.phase == .waiting }.sorted { $0.since > $1.since }
+            working = b.filter { $0.phase == .working }.count
+            done = b.filter { $0.phase == .done }.count
+        }
     }
-    func rightEar(board: [SessionInfo]) -> CGFloat { board.isEmpty ? 0 : board.count > 1 ? 52 : 36 }
-    static let leftMax: CGFloat = 270
+    static let nameMax: CGFloat = 130
+    static func nameWidth(_ t: String) -> CGFloat { min(nameMax, (t as NSString).size(withAttributes: [.font: earFont]).width.rounded(.up) + 3) }
+    static func countWidth(_ n: Int) -> CGFloat { n > 1 ? ("\(n)" as NSString).size(withAttributes: [.font: countFont]).width.rounded(.up) + 2 : 0 }
+    static let countFont = NSFont.monospacedDigitSystemFont(ofSize: 12, weight: .bold)
+    static let sign: CGFloat = 16, gap: CGFloat = 10, pad: CGFloat = 11
+
+    func leftEar(board: [SessionInfo]) -> CGFloat {
+        let r = Rest(board)
+        var parts: [CGFloat] = []
+        if let w = r.waiting.first {
+            parts.append(Self.sign + 6 + Self.nameWidth(w.title) + 6 + Self.countWidth(r.waiting.count))
+        }
+        if r.working > 0 { parts.append(Self.sign + 4 + Self.countWidth(r.working)) }
+        guard !parts.isEmpty else { return 0 }
+        return (Self.pad * 2 + parts.reduce(0, +) + Self.gap * CGFloat(parts.count - 1)).rounded(.up)
+    }
+    func rightEar(board: [SessionInfo]) -> CGFloat {
+        let r = Rest(board)
+        return r.done > 0 ? (Self.pad * 2 + Self.sign + 4 + Self.countWidth(r.done)).rounded(.up) : 0
+    }
     static let flare: CGFloat = 7          // the little outward curve where the island meets the top edge
 
     /// The island's size for the current mode.
@@ -220,44 +239,44 @@ struct NotchView: View {
         .animation(.spring(response: 0.42, dampingFraction: 0.78), value: board.count)
     }
 
-    /// Left of the camera: a sign of what's happening, the session's name and what it's doing. Right: how many sessions.
+    /// The island at rest: signs and counts, and the name of a session that needs you.
     @ViewBuilder
     private func ears(_ board: [SessionInfo]) -> some View {
-        let font = Font(NotchModel.earFont)
-        if let s = NotchModel.lead(board) {
-            let c = Color(nsColor: s.quiet ? NSColor(white: 0.6, alpha: 1) : SessionPalette.colour(s.phase))
-            HStack(spacing: 0) {
-                HStack(spacing: 7) {
-                    Group {
-                        switch s.phase {
-                        case .waiting: PulseDot(colour: SessionPalette.waiting)
-                        case .working: MiniBars(colour: SessionPalette.working)
-                        case .done: Image(systemName: "checkmark").font(.system(size: 11, weight: .bold)).foregroundStyle(c)
-                        }
+        let r = NotchModel.Rest(board)
+        HStack(spacing: 0) {
+            HStack(spacing: NotchModel.gap) {
+                if let w = r.waiting.first {
+                    HStack(spacing: 6) {
+                        PulseDot(colour: SessionPalette.waiting).frame(width: NotchModel.sign)
+                        Text(w.title).font(Font(NotchModel.earFont)).foregroundStyle(.white.opacity(0.92))
+                            .lineLimit(1).truncationMode(.tail).frame(width: NotchModel.nameWidth(w.title), alignment: .leading)
+                        count(r.waiting.count, SessionPalette.waiting)
                     }
-                    .frame(width: 20)
-                    Text(s.title).font(font).foregroundStyle(.white.opacity(0.92)).lineLimit(1).truncationMode(.tail).layoutPriority(0)
-                    Text(NotchModel.words(s)).font(font).foregroundStyle(c).lineLimit(1).fixedSize().layoutPriority(1)
-                    Spacer(minLength: 0)
                 }
-                .padding(.leading, 12).padding(.trailing, 6)
-                .frame(width: model.leftEar(board: board))
+                if r.working > 0 {
+                    HStack(spacing: 4) { MiniBars(colour: SessionPalette.working).frame(width: NotchModel.sign); count(r.working, SessionPalette.working) }
+                }
                 Spacer(minLength: 0)
-                HStack(spacing: 0) {
-                    Spacer(minLength: 0)
-                    if board.count > 1 {
-                        Text("\(board.count)").font(.system(size: 10.5, weight: .bold, design: .rounded).monospacedDigit())
-                            .foregroundStyle(.black).frame(minWidth: 18, minHeight: 18)
-                            .background(Circle().fill(c))
-                    } else {
-                        Circle().fill(c).frame(width: 7, height: 7)
-                    }
-                }
-                .padding(.trailing, 12)
-                .frame(width: model.rightEar(board: board))
             }
-            .transition(.opacity)
+            .padding(.horizontal, NotchModel.pad)
+            .frame(width: model.leftEar(board: board))
+            Spacer(minLength: 0)
+            HStack(spacing: 4) {
+                if r.done > 0 {
+                    Image(systemName: "checkmark").font(.system(size: 11, weight: .heavy))
+                        .foregroundStyle(Color(nsColor: SessionPalette.done)).frame(width: NotchModel.sign)
+                    count(r.done, SessionPalette.done)
+                }
+            }
+            .padding(.horizontal, NotchModel.pad)
+            .frame(width: model.rightEar(board: board))
         }
+        .opacity(board.isEmpty ? 0 : 1)
+    }
+
+    @ViewBuilder
+    private func count(_ n: Int, _ c: NSColor) -> some View {
+        if n > 1 { Text("\(n)").font(Font(NotchModel.countFont)).foregroundStyle(Color(nsColor: c)).fixedSize() }
     }
 
     @ViewBuilder
