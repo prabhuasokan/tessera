@@ -80,8 +80,8 @@ CAMERA = [(0.0, 26, 5.6, 1.50, 0.0, 0.05, 0.50),      # drifts in from the dark 
           (9.3, 2, 3.35, 1.10, 0.0, 0.00, 0.52),      # slow move across the front
           (12.5, -16, 3.3, 1.05, 0.0, -0.02, 0.52),
           (14.0, 62, 3.9, 1.10, 0.0, 0.10, 0.50),     # swings past its right side…
-          (15.4, 140, 3.45, 1.15, 0.0, 0.26, 0.52),   # …to three-quarters behind: the subwoofer, lettering in view
-          (17.4, 153, 3.15, 1.08, 0.0, 0.30, 0.52),   # holds there, creeping closer
+          (15.4, 148, 2.85, 1.02, 0.0, 0.28, 0.50),   # …to three-quarters behind: the subwoofer, lettering in view
+          (17.4, 158, 2.50, 0.96, 0.0, 0.32, 0.49),   # holds there, creeping closer
           (18.3, 88, 4.15, 1.15, 0.0, 0.14, 0.50),
           (19.2, 22, 3.9, 1.22, 0.0, 0.04, 0.50),     # and back round to the front
           (23.85, -8, 3.4, 1.12, 0.0, 0.00, 0.52),
@@ -195,7 +195,7 @@ def shine():
     bpy.data.materials["Shell"].node_tree.nodes["Principled BSDF"].inputs["Base Color"].default_value = (0.60, 0.55, 0.47, 1)
     bpy.data.materials["ScreenLit"].node_tree.nodes["Principled BSDF"].inputs["Emission Strength"].default_value = 2.2
     # the SUBWOOFER lettering is moulded in the same plastic on the real thing; a darker shade here so it reads on film
-    emboss = minitoo.material("Emboss", (0.20, 0.18, 0.155), 0.45)
+    emboss = minitoo.material("Emboss", (0.03, 0.03, 0.035), 0.35)
     ob = bpy.data.objects["WooferText"]
     ob.data.materials.clear(); ob.data.materials.append(emboss)
     ob.data.extrude = 0.004

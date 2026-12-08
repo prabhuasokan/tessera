@@ -295,7 +295,7 @@ def build(screen_image=None):
     stadium("RadiatorPad", 0.485, 0.20, 0.03, M["shell"], 0.012, rad)
     stadium("RadiatorInset", 0.44, 0.158, 0.004, M["shell2"], 0.0, rad, (0, 0.0145, 0))
     stadium("RadiatorFace", 0.425, 0.143, 0.004, M["shell"], 0.0, rad, (0, 0.0155, 0))
-    text("WooferText", "SUBWOOFER", 0.046, (0, 0.0182, 0), (D(90), 0, D(180)), M["shell2"], rad, file="DIN Alternate Bold.ttf", spacing=1.2, squash=1.2)
+    text("WooferText", "SUBWOOFER", 0.062, (0, 0.0182, 0), (D(90), 0, D(180)), M["shell2"], rad, file="DIN Alternate Bold.ttf", extrude=0.003, spacing=1.15, squash=1.15)
     return root
 
 
