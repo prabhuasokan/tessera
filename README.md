@@ -15,7 +15,6 @@ Tessera is an independent project. It is not made by, affiliated with, or endors
 - **Pixelate and push** — drop an image, pick a style (sharp, chunky, line art), push it to the display.
 - **Library** — everything saved, pushable again any time.
 - **Live Claude status** — shows what each Claude Code session is doing (Thinking, Reading, Writing, Waiting for you, Done…) with the session's name. Several sessions take turns on screen, or flip between them with the MiniToo's joystick. When nothing is running it shows the time.
-- **No LOADING screen** — status pictures are stored in one of the MiniToo's custom faces while it is off screen, then switched to, so the device never shows its upload hourglass.
 - **Mirror** — the app shows what is on the MiniToo's screen right now.
 - **Brightness** slider, and a **Music** switch that plays Chrome's sound on the MiniToo while the rest of the Mac stays on its own speakers.
 
