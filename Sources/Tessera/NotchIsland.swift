@@ -122,16 +122,35 @@ final class NotchModel: ObservableObject {
     @Published var mode: Mode = .resting
     @Published var notch = CGSize(width: 200, height: 32)
 
-    static let canvas = CGSize(width: 560, height: 420)
+    static let canvas = CGSize(width: 900, height: 420)
     static let ear: CGFloat = 34
+    static let earFont = NSFont.systemFont(ofSize: 12.5, weight: .semibold)
+
+    /// The session the island talks about at rest: one that needs you, else the latest working, else the latest done.
+    static func lead(_ b: [SessionInfo]) -> SessionInfo? {
+        let rank: (SessionInfo.Phase) -> Int = { $0 == .waiting ? 0 : $0 == .working ? 1 : 2 }
+        return b.min { rank($0.phase) != rank($1.phase) ? rank($0.phase) < rank($1.phase) : $0.updated > $1.updated }
+    }
+
+    static func words(_ s: SessionInfo) -> String { s.phase == .waiting ? "Needs you" : s.quiet ? "Went quiet" : s.activity.label }
+
+    /// At rest the island is lopsided. The left side, next to the app menus (usually empty near the camera), carries the
+    /// session's name and what it's doing; the right side, where menu bar icons crowd in, keeps to a sign and a count.
+    func leftEar(board: [SessionInfo]) -> CGFloat {
+        guard let s = Self.lead(board) else { return 0 }
+        let a: [NSAttributedString.Key: Any] = [.font: Self.earFont]
+        let text = (s.title as NSString).size(withAttributes: a).width + 8 + (Self.words(s) as NSString).size(withAttributes: a).width
+        return min(Self.leftMax, 12 + 20 + 7 + text + 12).rounded(.up)
+    }
+    func rightEar(board: [SessionInfo]) -> CGFloat { board.isEmpty ? 0 : board.count > 1 ? 52 : 36 }
+    static let leftMax: CGFloat = 270
     static let flare: CGFloat = 7          // the little outward curve where the island meets the top edge
 
     /// The island's size for the current mode.
     func size(board: [SessionInfo]) -> CGSize {
-        let ears = board.isEmpty ? 0 : Self.ear * 2
         switch mode {
-        case .resting: return CGSize(width: notch.width + ears, height: notch.height)
-        case .alert: return CGSize(width: max(notch.width + ears, 380), height: notch.height + 54)
+        case .resting: return CGSize(width: notch.width + leftEar(board: board) + rightEar(board: board), height: notch.height)
+        case .alert: return CGSize(width: max(notch.width + 2 * Self.ear, 380), height: notch.height + 54)
         case .open:
             let rows = max(1, min(board.count, 6))
             return CGSize(width: 420, height: notch.height + 40 + CGFloat(rows) * 46 + (board.isEmpty ? 4 : 12))
@@ -141,7 +160,12 @@ final class NotchModel: ObservableObject {
     /// Where the island is on screen (for hover), in screen coordinates.
     func shapeRect(in window: NSRect, board: [SessionInfo]) -> NSRect {
         let s = size(board: board)
-        return NSRect(x: window.midX - s.width / 2, y: window.maxY - s.height, width: s.width, height: s.height)
+        return NSRect(x: window.midX + shift(board: board) - s.width / 2, y: window.maxY - s.height, width: s.width, height: s.height)
+    }
+
+    /// How far the island's centre sits from the camera's (left is negative), so the notch stays put inside it.
+    func shift(board: [SessionInfo]) -> CGFloat {
+        mode == .resting ? (rightEar(board: board) - leftEar(board: board)) / 2 : 0
     }
 }
 
@@ -187,6 +211,7 @@ struct NotchView: View {
                 .clipShape(IslandShape(radius: model.mode == .resting ? 9 : 22))
             }
             .frame(width: size.width + 2 * f, height: size.height)
+            .offset(x: model.shift(board: board))
             Spacer(minLength: 0)
         }
         .frame(width: NotchModel.canvas.width, height: NotchModel.canvas.height, alignment: .top)
@@ -195,27 +220,44 @@ struct NotchView: View {
         .animation(.spring(response: 0.42, dampingFraction: 0.78), value: board.count)
     }
 
-    /// Left of the camera: what's going on. Right: how many.
+    /// Left of the camera: a sign of what's happening, the session's name and what it's doing. Right: how many sessions.
     @ViewBuilder
     private func ears(_ board: [SessionInfo]) -> some View {
-        let waiting = board.filter { $0.phase == .waiting }.count
-        let working = board.filter { $0.phase == .working }.count
-        let done = board.filter { $0.phase == .done }.count
-        HStack(spacing: 0) {
-            Group {
-                if waiting > 0 { PulseDot(colour: SessionPalette.waiting) }
-                else if working > 0 { MiniBars(colour: SessionPalette.working) }
-                else if done > 0 { Circle().fill(Color(nsColor: SessionPalette.done)).frame(width: 8, height: 8) }
+        let font = Font(NotchModel.earFont)
+        if let s = NotchModel.lead(board) {
+            let c = Color(nsColor: s.quiet ? NSColor(white: 0.6, alpha: 1) : SessionPalette.colour(s.phase))
+            HStack(spacing: 0) {
+                HStack(spacing: 7) {
+                    Group {
+                        switch s.phase {
+                        case .waiting: PulseDot(colour: SessionPalette.waiting)
+                        case .working: MiniBars(colour: SessionPalette.working)
+                        case .done: Image(systemName: "checkmark").font(.system(size: 11, weight: .bold)).foregroundStyle(c)
+                        }
+                    }
+                    .frame(width: 20)
+                    Text(s.title).font(font).foregroundStyle(.white.opacity(0.92)).lineLimit(1).truncationMode(.tail).layoutPriority(0)
+                    Text(NotchModel.words(s)).font(font).foregroundStyle(c).lineLimit(1).fixedSize().layoutPriority(1)
+                    Spacer(minLength: 0)
+                }
+                .padding(.leading, 12).padding(.trailing, 6)
+                .frame(width: model.leftEar(board: board))
+                Spacer(minLength: 0)
+                HStack(spacing: 0) {
+                    Spacer(minLength: 0)
+                    if board.count > 1 {
+                        Text("\(board.count)").font(.system(size: 10.5, weight: .bold, design: .rounded).monospacedDigit())
+                            .foregroundStyle(.black).frame(minWidth: 18, minHeight: 18)
+                            .background(Circle().fill(c))
+                    } else {
+                        Circle().fill(c).frame(width: 7, height: 7)
+                    }
+                }
+                .padding(.trailing, 12)
+                .frame(width: model.rightEar(board: board))
             }
-            .frame(width: NotchModel.ear)
-            Spacer(minLength: 0)
-            Group {
-                let (n, c): (Int, NSColor) = waiting > 0 ? (waiting, SessionPalette.waiting) : working > 0 ? (working, SessionPalette.working) : (done, SessionPalette.done)
-                if n > 0 { Text("\(n)").font(.system(size: 13, weight: .semibold, design: .rounded).monospacedDigit()).foregroundStyle(Color(nsColor: c)) }
-            }
-            .frame(width: NotchModel.ear)
+            .transition(.opacity)
         }
-        .opacity(board.isEmpty ? 0 : 1)
     }
 
     @ViewBuilder
