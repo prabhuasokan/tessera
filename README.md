@@ -38,7 +38,7 @@ On a MacBook with a notch, Tessera turns the black strip around the camera into 
 <p align="center"><img src="docs/notch-island.png" width="600" alt="The notch island: amber bars and a session's name while it works, a coral pulse when a session needs you, and how many sessions there are"></p>
 
 - **Amber bars** and the session's name while it works; a **coral pulse** when one needs you; a single **green tick** when everything is done. The number is how many sessions you have.
-- It drops down for a moment when a session needs you or finishes. Hover over it for every session, and click one to jump to its app.
+- It drops down for a moment when a session needs you or finishes. Hover over it for every session, and click one to go to it: a session in the Claude desktop app opens right there; one in Terminal or an editor brings that app forward.
 - To run it: [build Tessera](#build), set up the [Claude Code hooks](#live-status-setup), and open the app. Turn it on or off under Display → Show Claude Sessions on the Notch.
 
 ## What you need
