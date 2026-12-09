@@ -598,8 +598,28 @@ final class LiveStatus: ObservableObject {
     @discardableResult
     func jump(to s: SessionInfo) -> Bool {
         if manual, sessions.contains(where: { $0.id == s.id }) { focusID = s.id }
+        // A session in the Claude app opens right where it is, through the app's own session link.
+        if let local = Self.desktopSession(for: s.id), let url = URL(string: "claude://code/continue?session=\(local)") {
+            return NSWorkspace.shared.open(url)
+        }
         guard let pid = s.pid, let app = Self.app(for: pid) else { return false }
         return app.activate()
+    }
+
+    /// The Claude app's own id ("local_…") for a Claude Code session, from the record the app keeps for each of its
+    /// sessions. Sessions started elsewhere (Terminal, an editor) have no record.
+    private static var desktopIDs: [String: String] = [:]
+    static func desktopSession(for cli: String) -> String? {
+        if let hit = desktopIDs[cli] { return hit }
+        let root = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
+            .appendingPathComponent("Claude/claude-code-sessions", isDirectory: true)
+        guard let walk = FileManager.default.enumerator(at: root, includingPropertiesForKeys: nil) else { return nil }
+        for case let url as URL in walk where url.lastPathComponent.hasPrefix("local_") && url.pathExtension == "json" {
+            guard let d = try? Data(contentsOf: url), let o = (try? JSONSerialization.jsonObject(with: d)) as? [String: Any],
+                  let local = o["sessionId"] as? String, local.hasPrefix("local_") else { continue }
+            for key in ["cliSessionId", "lastAssistantCliSessionId"] { if let c = o[key] as? String { desktopIDs[c] = local } }
+        }
+        return desktopIDs[cli]
     }
 
     /// The app a claude process runs in: the first ordinary app among its parents (Terminal, the Claude app, an editor…).
