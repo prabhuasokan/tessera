@@ -56,7 +56,7 @@ final class NotchIsland: NSObject {
             p.collectionBehavior = [.canJoinAllSpaces, .stationary, .fullScreenAuxiliary, .ignoresCycle]
             p.isOpaque = false; p.backgroundColor = .clear; p.hasShadow = false
             p.isMovable = false; p.ignoresMouseEvents = true
-            let host = NSHostingView(rootView: NotchView(model: model, pick: { [weak self] s in self?.pick(s) }).environmentObject(live))
+            let host = FirstClickHostingView(rootView: NotchView(model: model, pick: { [weak self] s in self?.pick(s) }).environmentObject(live))
             host.frame = NSRect(origin: .zero, size: size)
             p.contentView = host
             panel = p
@@ -88,6 +88,7 @@ final class NotchIsland: NSObject {
                 if now.timeIntervalSince(hoverSince!) > 0.18 {
                     model.mode = .open; outsideSince = nil; hoverSince = nil
                     panel.ignoresMouseEvents = false
+                    panel.makeKey()                       // ready for the click without waiting for one
                 }
             } else {
                 hoverSince = nil
@@ -115,6 +116,12 @@ final class NotchIsland: NSObject {
 
 private final class IslandPanel: NSPanel {
     override var canBecomeKey: Bool { true }
+}
+
+/// Takes the very first click. Without this, the first click on the list only made the island's window active and a
+/// second click was needed to open the session.
+private final class FirstClickHostingView<Content: View>: NSHostingView<Content> {
+    override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
 }
 
 final class NotchModel: ObservableObject {
